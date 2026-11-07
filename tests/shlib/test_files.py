@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from lion.shlib.files import exists, line_count, link_target
+from lion.shlib.files import exists, file_entries, line_count, link_target
 
 
 def test_exists_includes_regular_files_and_dangling_symlinks(tmp_path: Path) -> None:
@@ -53,6 +54,43 @@ def test_link_target_propagates_read_errors(tmp_path: Path, monkeypatch: pytest.
 
     with pytest.raises(OSError, match="read failed"):
         link_target(link)
+
+
+def test_file_entries_sorts_files_and_skips_hidden_and_directories(tmp_path: Path) -> None:
+    """Only visible files and file links remain, sorted by name."""
+    (tmp_path / "b.txt").write_text("content\n", encoding="utf-8")
+    (tmp_path / "a.txt").write_text("content\n", encoding="utf-8")
+    (tmp_path / ".hidden.txt").write_text("content\n", encoding="utf-8")
+    (tmp_path / "directory").mkdir()
+    (tmp_path / "link.txt").symlink_to(tmp_path / "a.txt")
+
+    assert [entry.name for entry in file_entries(tmp_path)] == ["a.txt", "b.txt", "link.txt"]
+
+
+def test_file_entries_skips_broken_and_directory_symlinks(tmp_path: Path) -> None:
+    """A link only counts when it resolves to a regular file."""
+    target = tmp_path / "target.txt"
+    target.write_text("content\n", encoding="utf-8")
+    (tmp_path / "broken").symlink_to(tmp_path / "missing.txt")
+    (tmp_path / "link").symlink_to(target)
+    (tmp_path / "dir-link").symlink_to(tmp_path, target_is_directory=True)
+
+    assert [entry.name for entry in file_entries(tmp_path)] == ["link", "target.txt"]
+
+
+def test_file_entries_propagates_listing_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An unreadable directory surfaces as ``OSError`` for the caller."""
+    original_iterdir = Path.iterdir
+
+    def failing_iterdir(self: Path) -> Iterator[Path]:
+        if self == tmp_path:
+            raise OSError("listing failed")
+        return original_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", failing_iterdir)
+
+    with pytest.raises(OSError, match="listing failed"):
+        file_entries(tmp_path)
 
 
 @pytest.mark.parametrize(

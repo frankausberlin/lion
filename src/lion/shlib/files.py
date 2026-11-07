@@ -38,6 +38,23 @@ def link_target(path: Path) -> Path:
     return path.parent / raw
 
 
+def file_entries(directory: Path) -> tuple[Path, ...]:
+    """Return sorted non-hidden regular files or symlinks to regular files.
+
+    Args:
+        directory: Directory to list.
+
+    Returns:
+        The matching entries sorted by name.
+
+    Raises:
+        OSError: If the directory cannot be listed.
+    """
+    children = list(directory.iterdir())
+    files = (child for child in children if not child.name.startswith(".") and child.is_file())
+    return tuple(sorted(files, key=lambda path: path.name))
+
+
 def line_count(data: bytes) -> int:
     """Return the number of lines in ``data``.
 

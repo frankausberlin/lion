@@ -225,11 +225,13 @@ new install, on another machine, or after key rotation they are not comparable.
 
 ## MCP metadata rule
 
-MCP tools and resources may expose metadata only: paths, line numbers, names,
+`lion mcp` exposes the five metadata resources (`shlibs`, `exports`,
+`dash/entries`, `dash/locked`, `dash/unlocked`) and a `diagnose` tool.
+Resources and tools may expose metadata only: paths, line numbers, names,
 kinds, counts and file modes. They never expose file contents, values, diffs or
-masked snippets. `Finding` has no value field, and the future `diagnose` tool
-must reuse `collect_diagnosis` unchanged. Gitleaks is an optional detection
-stage, not a security boundary.
+masked snippets. `Finding` has no value field, and `diagnose` reuses
+`collect_diagnosis` unchanged. Gitleaks is an optional detection stage, not a
+security boundary. See [mcp.md](mcp.md) for the payloads and limits.
 
 ## Limits
 

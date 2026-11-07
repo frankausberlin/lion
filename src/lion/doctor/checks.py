@@ -32,7 +32,7 @@ from lion.redaction import (
 )
 from lion.secret_prefixes import PrefixConfig, PrefixRule, effective_rules, load_prefixes
 from lion.shlib.bootstrap import ORIGINAL_NAME
-from lion.shlib.files import exists
+from lion.shlib.files import exists, file_entries
 from lion.shlib.it import UNSORTED_NAME
 from lion.shlib.layout import ShlibLayout
 from lion.shlib.status import NOT_INSTALLED, StatusReport, collect_status
@@ -367,7 +367,7 @@ def _shlib_name_findings(layout: ShlibLayout) -> list[Finding]:
         return []
     home = layout.home
     try:
-        entries = _file_entries(directory)
+        entries = file_entries(directory)
     except OSError as exc:
         return [
             Finding(
@@ -405,7 +405,7 @@ def _export_name_findings(layout: ShlibLayout) -> list[Finding]:
         return []
     home = layout.home
     try:
-        entries = _file_entries(directory)
+        entries = file_entries(directory)
     except OSError as exc:
         return [
             Finding(
@@ -675,7 +675,7 @@ def _scan_export_findings(
         return []
     home = layout.home
     try:
-        entries = _file_entries(directory)
+        entries = file_entries(directory)
     except OSError as exc:
         return [
             Finding(
@@ -742,7 +742,7 @@ def _scan_shlib_findings(
         return []
     home = layout.home
     try:
-        entries = _file_entries(directory)
+        entries = file_entries(directory)
     except OSError as exc:
         return [
             Finding(
@@ -878,13 +878,6 @@ def _shell_ref(path: Path, home: Path) -> str:
 def _is_sourced(name: str) -> bool:
     """Return whether the bootstrap sources a shlib file name."""
     return len(name) >= 2 and name[:2].isascii() and name[:2].isdigit()
-
-
-def _file_entries(directory: Path) -> tuple[Path, ...]:
-    """Return sorted non-hidden regular files or symlinks to regular files."""
-    children = list(directory.iterdir())
-    files = (child for child in children if not child.name.startswith(".") and child.is_file())
-    return tuple(sorted(files, key=lambda path: path.name))
 
 
 def _lock_files(directory: Path) -> list[Path]:

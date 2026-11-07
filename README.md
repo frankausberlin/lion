@@ -31,15 +31,23 @@ files exist. Agent tests are manual-only and never run in CI.
 ## MCP Server
 
 ```bash
-just run         # run the hello command
-just mcp-dev     # open the pinned MCP Inspector and run `lion mcp` (requires Node.js and npx)
+lion mcp        # serve metadata over stdio
+just run        # run the hello command
+just mcp-dev    # open the pinned MCP Inspector and run `lion mcp` (requires Node.js and npx)
 ```
+
+The server exposes five read-only resources: `lion://shlibs`, `lion://exports`,
+`lion://dash/entries`, `lion://dash/locked` and `lion://dash/unlocked`. The
+`diagnose` tool reuses `collect_diagnosis` unchanged. All results are
+metadata-only: paths, names, kinds, line numbers, counts and file modes; no
+contents, values, diffs or masked snippets.
 
 `just mcp-dev` is a development helper; `just check` does not require Node.js.
 It starts the installed project entrypoint, so relative imports inside the
 package keep working. The `mcp` subcommand runs the server without writing to
 stdout before startup. The smoke tests call the server through the in-memory
-`Client` from the SDK.
+`Client` from the SDK. See [docs/mcp.md](docs/mcp.md) for the URIs, payloads and
+limits.
 
 
 ## shlib
@@ -136,9 +144,10 @@ from the per-installation key `~/.shlib/.redaction-key` (mode `0600`). Without
 a key the token has no fingerprint. Fingerprints are not comparable after a
 reinstall, on another machine or after key rotation.
 
-See [docs/doctor.md](docs/doctor.md) for the checks and limits and
-[docs/roadmap.md](docs/roadmap.md) for the next steps (MCP `diagnose` and the
-masked dash content tool).
+See [docs/doctor.md](docs/doctor.md) for the checks and limits,
+[docs/mcp.md](docs/mcp.md) for the metadata resources and the `diagnose` tool,
+and [docs/roadmap.md](docs/roadmap.md) for the next step (the masked dash
+content and diff tool).
 
 ## Documentation
 

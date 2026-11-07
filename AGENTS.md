@@ -171,8 +171,13 @@ ersatzlos gelöscht; die Git-Historie ist das Archiv.
 
 ### MCP liefert nur Metadaten
 
-- **Situation**: Künftige MCP-Ressourcen und das `diagnose`-Tool könnten Dateiinhalte oder maskierte Ausschnitte zugänglich machen.
-- **Handhabung**: Nur Pfade, Zeilennummern, Namen, Arten, Zähler und Dateimodi liefern; `collect_diagnosis` unverändert wiederverwenden und keinen Wertezugriff ergänzen. Gitleaks bleibt Erkennungsstufe, keine Sicherheitsgrenze.
+- **Situation**: Die MCP-Ressourcen und das `diagnose`-Tool geben Pfade, Namen,
+  Arten, Zeilennummern, Zähler und Dateimodi aus und dürfen niemals
+  Dateiinhalte, Werte, Diffs oder maskierte Ausschnitte zugänglich machen.
+- **Handhabung**: Nur Pfade, Zeilennummern, Namen, Arten, Zähler und Dateimodi
+  liefern; `collect_diagnosis` unverändert wiederverwenden und keinen
+  Wertezugriff ergänzen. Gitleaks bleibt Erkennungsstufe, keine
+  Sicherheitsgrenze.
 
 ### Doctor-Token-Erkennung ist Best-Effort
 

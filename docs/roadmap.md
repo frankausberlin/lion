@@ -7,11 +7,11 @@ is a plan, not a promise; ADRs remain the maintainer's record of decisions.
    with a narrowly scoped `--fix`, a three-stage best-effort detector
    (prefixes, context rules, optional Gitleaks with `--deep`), confidence
    scoring, masking and HMAC fingerprints. See [doctor.md](doctor.md).
-2. **MCP resources and `diagnose` tool.** Expose `shlibs`, `exports`,
-   `dash/entries`, `dash/locked` and `dash/unlocked` as resources, and add a
-   `diagnose` tool that reuses `collect_diagnosis`. Results carry metadata
-   only: paths, line numbers, names, kinds, counts and modes; no contents,
-   values, diffs or masked snippets.
+2. **MCP resources and `diagnose` tool** (implemented). Exposes `shlibs`,
+   `exports`, `dash/entries`, `dash/locked` and `dash/unlocked` as resources,
+   plus a `diagnose` tool that reuses `collect_diagnosis`. Results carry
+   metadata only: paths, line numbers, names, kinds, counts and modes; no
+   contents, values, diffs or masked snippets. See [mcp.md](mcp.md).
 3. **Masked dash content and diff tool.** Show lock/target content and diffs
    only through the redaction core, with no unmasked mode. The prefix list is
    prepared for the same masking, but locks and dash targets are not scanned
