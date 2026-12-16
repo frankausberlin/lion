@@ -20,13 +20,13 @@ just rate-design compare <name>  # compare the current run with a baseline
 just refactor                    # prepare a refactoring session
 just merge       # fast-forward main to a branch from any checkout (no push)
 just check       # full quality gate (unit/smoke tests only)
-just test-e2e    # Docker E2E suite locally (hint + exit 0 until tests exist)
-just test-agent  # provider suite manually (hint + exit 0 until tests exist)
+just test-e2e    # Docker E2E suite locally
+just test-agent  # provider suite manually (opt-in)
 ```
 
 `just check` runs unit and smoke tests only. The E2E suite is not part of the
-gate: run it locally with `just test-e2e`; CI runs it automatically once test
-files exist. Agent tests are manual-only and never run in CI.
+gate: run it locally with `just test-e2e`; CI runs it automatically. Agent
+tests are manual-only and never run in CI.
 
 ## MCP Server
 
@@ -144,10 +144,14 @@ from the per-installation key `~/.shlib/.redaction-key` (mode `0600`). Without
 a key the token has no fingerprint. Fingerprints are not comparable after a
 reinstall, on another machine or after key rotation.
 
-See [docs/doctor.md](docs/doctor.md) for the checks and limits,
-[docs/mcp.md](docs/mcp.md) for the metadata resources and the `diagnose` tool,
-and [docs/roadmap.md](docs/roadmap.md) for the next step (the masked dash
-content and diff tool).
+See [docs/doctor.md](docs/doctor.md) for the checks and limits and
+[docs/mcp.md](docs/mcp.md) for the metadata resources and the `diagnose` tool.
+
+## Roadmap
+
+The current state and the next milestone are recorded in
+[docs/roadmap.md](docs/roadmap.md). The next milestone is `lion reco`, the
+prompt hint for a local `reco.sh`.
 
 ## Documentation
 

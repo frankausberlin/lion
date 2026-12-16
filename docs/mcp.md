@@ -10,7 +10,8 @@ just mcp-dev   # open the pinned MCP Inspector and run `lion mcp` (requires Node
 ```
 
 The server uses the current user's home directory. There is no `--home` flag
-yet (roadmap step 4); for manual tests point `HOME` at a throwaway directory.
+yet (see [roadmap.md](roadmap.md)); for manual tests point `HOME` at a
+throwaway directory.
 `diagnose` always uses the three built-in detection stages; the optional
 Gitleaks stage of `lion doctor --deep` is not available over MCP.
 
