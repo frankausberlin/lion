@@ -100,8 +100,11 @@ class ShlibLayout:
             except RuntimeError as exc:
                 raise ShlibError(f"cannot determine the home directory: {exc}") from exc
         else:
-            path = Path(home).expanduser()
+            try:
+                path = Path(home).expanduser()
+            except (OSError, RuntimeError) as exc:
+                raise ShlibError(f"cannot determine the home directory: {exc}") from exc
         try:
             return cls(path.resolve())
-        except OSError as exc:
+        except (OSError, RuntimeError) as exc:
             raise ShlibError(f"cannot resolve home directory {path}: {exc}") from exc

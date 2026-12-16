@@ -18,7 +18,7 @@ lion doctor --deep      # add the optional Gitleaks stage
 
 All commands accept `--home PATH` for a throwaway home. `--no-color`, the
 `NO_COLOR` environment variable and a non-TTY stdout disable ANSI colors, like
-`lion shlib status`.
+`lion shlib status`. `--fix` and `--dry-run` are mutually exclusive.
 
 ## Output
 
@@ -28,13 +28,14 @@ summary:
 ```text
 shlib:
   warning shlib.zshrc_drift: ~/.zshrc differs from the lock file (2 appended line(s)) [manual]
+    detail: 2 appended line(s)
     hint: run `lion shlib it`
 dash:
   warning dash.broken_link: dash entry 'conf' is a broken link [manual]
     hint: rm -- ~/.shlib/dash/conf
 security:
   no suspected secrets found (best effort)
-doctor: 0 fixable, 1 manual
+doctor: 0 fixable, 2 manual
 ```
 
 Every finding line names the severity, the stable code, the subject and one of
@@ -72,6 +73,8 @@ remaining state; a failed action forces exit `2`.
 - `shlib.invalid_name`: regular files in `shlibs/` that the bootstrap does not
   source. Names ending in `.sh` or starting with one digit are warnings, other
   helper files are info. Nothing is renamed.
+- `shlib.scan_error`: error when `shlibs/` or `exports/` cannot be listed.
+- `shlib.backups`: info when `~/.shlib.uninstalled-*` backups remain in home.
 - `exports.invalid_name`: warning for export file names that are not valid
   shell identifiers.
 
@@ -83,18 +86,26 @@ remaining state; a failed action forces exit `2`.
 - `dash.unlocked`: info with a count, never a warning.
 - `dash.locked_changed`: warning for a locked entry that changed. The report
   never includes the watch diff.
+- `dash.missing_target`: warning for a locked entry whose target disappeared.
 - `dash.too_large`: warning for a locked entry whose content exceeds the scan
   limit; doctor does not read it.
+- `dash.read_error`: error when the lock or target of a locked entry cannot be
+  read.
+- `dash.scan_error`: error when the dash register or watch state cannot be
+  inspected.
 - `dash.lock_not_regular`: error for a lock that is a symlink or not a regular
   file.
-- `locks.orphan`: warning, fixable; a regular `*.lock` without a matching dash
-  entry. Classification is skipped while `dash/` is missing.
+- `locks.orphan`: warning; a regular `*.lock` without a matching dash entry. It
+  is fixable only when the lock name is a valid dash entry name; otherwise it
+  is reported manual. Classification is skipped while `dash/` is missing.
+- `locks.scan_error`: error when `locks/` or a lock entry cannot be inspected.
 
 ### Redaction key
 
 - `redaction.key_missing`: warning, fixable.
-- `redaction.key_invalid`: error for a symlinked, non-regular, unreadable or
-  wrongly sized key. Doctor never follows or replaces it.
+- `redaction.key_invalid`: error for a symlinked, non-regular, unreadable,
+  wrongly sized or group/world-readable key (mode must be `0600`). Doctor never
+  follows or replaces it.
 
 ### Security
 
@@ -104,7 +115,8 @@ remaining state; a failed action forces exit `2`.
 - `shlibs.possible_secret`: warning. `chmod 600` on a shlib file is not a
   sufficient fix because `uninstall` inlines shlib files; move the value to an
   owner-only export or a future secret mechanism.
-- `scan.skipped`: info for binary, oversized or unreadable files.
+- `scan.skipped`: info for binary, oversized or unreadable files, and for
+  export or shlib directories that cannot be listed.
 
 Secret scanning reads at most 1 MiB per file and skips files with NUL bytes or
 invalid UTF-8. It scans exports and shlib files only; `.zshrc`, locks and dash
@@ -117,10 +129,11 @@ optional and never runs automatically.
 
 1. **Prefix rules.** A literal provider prefix such as `ghp_`, `AKIA` or
    `sk-proj-` is searched only in value regions: after `=`/`:` and inside
-   single or double quotes. A naked token such as `cmd ghp_...` is left to
-   stage 3. The longest matching prefix wins. The candidate needs a minimum
-   tail length, must not be a placeholder and must not consist of one repeated
-   character.
+   single or double quotes. Export files are a special case: their whole
+   content is scanned as a value region. A naked token such as `cmd ghp_...`
+   in a shlib file is left to stage 3. The longest matching prefix wins. The
+   candidate needs a minimum tail length, must not be a placeholder and must
+   not consist of one repeated character.
 2. **Context rules.** Sensitive key names (`PASSWORD`, `TOKEN`, `SECRET`,
    `API_KEY`, …), PEM private key blocks, JWT shapes and URL userinfo
    passwords. References (`$VAR`, `${...}`, `$(...)`, backticks), paths,
@@ -151,7 +164,7 @@ prefix [kind] [min_tail] [max_tail]
 
 - `#` starts a comment line; blank lines are ignored.
 - `kind` defaults to `prefixed-secret`, `min_tail` to `20`, `max_tail` to
-  unlimited (`-` is also accepted for unlimited).
+  unlimited (`-` and `none` are also accepted for unlimited).
 - `!prefix` disables an existing entry; an unknown prefix is a warning.
 - A user entry replaces the same built-in prefix without a warning.
 - A duplicate user prefix keeps the last line and warns on that line.
@@ -191,8 +204,9 @@ When the plan creates a missing `shlibs/`, it prints that the original shlib
 content is not restored. The created directory is empty by design.
 
 When `dash/` was missing, the first `--fix` creates it and deliberately does
-not delete any locks in the same run. Pre-existing locks are classified as
-orphaned only on a later explicit `--fix`; the first run prints that note.
+not delete any locks in the same run. The post-fix report already lists
+pre-existing locks as `locks.orphan`; their removal stays deferred to a later
+explicit `--fix`, and the first run prints that note.
 
 ## Relation to `lion shlib status`
 
@@ -235,9 +249,11 @@ security boundary. See [mcp.md](mcp.md) for the payloads and limits.
 
 ## Limits
 
-- No `--json`, no masked snippets, no MCP value access in this step.
+- No `--json`, no masked snippets and no MCP value access yet; see the
+  [roadmap](roadmap.md).
 - No automatic repair of dash links, names, changed targets or secrets.
-- No secret scanning of `.zshrc`, locks or dash targets in this step.
+- No secret scanning of `.zshrc`, locks or dash targets yet; see the
+  [roadmap](roadmap.md).
 - Gitleaks is not a project or runtime dependency and never runs without
   `--deep`.
 - No cross-platform behavior; the layout remains Linux/zsh oriented.

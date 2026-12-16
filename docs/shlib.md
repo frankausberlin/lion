@@ -114,7 +114,10 @@ hint: resolve 00-original-zshrc.sh, 99-unsorted.sh, then delete; the status stay
 
 `installation` is `installed`, `not installed` or `inconsistent`. `zshrc` is
 `ok`, `drift` (with `appended line(s)`, `whitespace only`, `other changes` or
-`managed block missing`) or `missing`. The `original` line is yellow as soon
+`managed block missing`), `missing` or `inconsistent` (for a symlink, a
+non-regular file or a read error; in an inconsistent tree also when the lock
+reference is symlinked, non-regular, empty or unreadable). The `original` line
+is yellow as soon
 as `~/.shlib/shlibs/00-original-zshrc.sh` exists, and the `unsorted` line is
 yellow as soon as `~/.shlib/shlibs/99-unsorted.sh` exists, even when either is
 empty; drift is yellow as well. A hint names the cleanup files that are still
@@ -231,7 +234,10 @@ only public exports; `secrets.sh` is written first inside `~/.shlib` with mode
 active `source "$HOME/.shlib.uninstalled-.../secrets.sh"` line, placed after
 the public exports and before the shlib files. Without owner-only exports, no
 `secrets.sh` is created and the flat file is byte-identical to the previous
-behavior.
+behavior. A pre-existing `~/.shlib/secrets.sh` is refused in the preflight so it
+is never overwritten. If writing the flattened `.zshrc` fails after
+`secrets.sh` was written, the new `secrets.sh` is removed again (best effort);
+if that cleanup fails too, the error names both paths.
 
 The previous `~/.zshrc` is **flattened, not restored**. The backup keeps the
 old tree and the flat file contains everything that was loaded, directly or
@@ -242,16 +248,20 @@ because a damaged tree must not silently produce an empty configuration.
 The lock check protects manual edits. If `~/.zshrc` differs from the lock file,
 or the lock file is missing while `~/.zshrc` exists, `uninstall` requires
 `--force`. `--force` does not bypass unreadable files, symlinks, a damaged
-tree, invalid export names or NUL bytes in export values.
+tree, invalid export names, control characters in shlib file names or NUL
+bytes in export values. Symlinked `shlibs/`, `exports/` and `locks/`
+directories are rejected in the preflight; a missing `exports/` or `locks/`
+directory stays allowed, but a non-directory entry at either path aborts.
 
 ## Safety rules and limits
 
 - Only zsh is supported. The bootstrap uses the zsh glob qualifier `(N)`.
 - GNU `diff` and `cmp` are required for the lock warning.
-- Symlinked `~/.zshrc` files and symlinked `~/.shlib` roots are refused; a
-  symlinked tree is never moved.
-- Export values cannot contain NUL bytes. Files are handled as UTF-8 with
-  `surrogateescape`, so non-UTF-8 shlib content survives the round trip.
+- Symlinked `~/.zshrc` files, symlinked `~/.shlib` roots and symlinked
+  `shlibs/`, `exports/`, `locks/` or lock files are refused; a symlinked tree
+  is never moved.
+- Export values cannot contain NUL bytes. Shlib files are copied byte for byte,
+  so non-UTF-8 bytes and CRLF line endings survive the round trip.
 - Owner-only detection uses permission bits only: `0600` and `0400` are
   secrets, `0640` and `0644` are public. Tools that normalize modes can change
   the result of a later `uninstall`.

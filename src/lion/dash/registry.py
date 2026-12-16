@@ -87,13 +87,17 @@ def list_entries(layout: ShlibLayout) -> tuple[DashEntry, ...]:
         if child.name.startswith("."):
             continue
         kind, target = _classify(child)
+        try:
+            locked = exists(layout.lock_for(child.name))
+        except OSError as exc:
+            raise DashError(f"cannot inspect lock for {child.name}: {exc}") from exc
         entries.append(
             DashEntry(
                 name=child.name,
                 path=child,
                 target=target,
                 kind=kind,
-                locked=exists(layout.lock_for(child.name)),
+                locked=locked,
             )
         )
     return tuple(sorted(entries, key=lambda entry: entry.name))
@@ -111,7 +115,23 @@ def lockable_entry_names(layout: ShlibLayout) -> tuple[str, ...]:
     Raises:
         DashError: If the dash directory is missing, symlinked or unreadable.
     """
-    return tuple(entry.name for entry in list_entries(layout) if entry.kind == KIND_FILE)
+    return tuple(entry.name for entry in list_entries(layout) if entry.kind == KIND_FILE and is_valid_name(entry.name))
+
+
+def is_valid_name(name: str) -> bool:
+    """Return whether ``name`` is a direct, non-hidden dash entry name.
+
+    Args:
+        name: Candidate name.
+
+    Returns:
+        ``True`` when :func:`validate_name` accepts the name.
+    """
+    try:
+        validate_name(name)
+    except DashError:
+        return False
+    return True
 
 
 def lock_entry(layout: ShlibLayout, name: str) -> LockResult:
@@ -136,8 +156,13 @@ def lock_entry(layout: ShlibLayout, name: str) -> LockResult:
     _require_directory(dash, hint="run `lion shlib install`")
 
     entry = dash / name
-    if not entry.is_symlink():
-        if not entry.exists():
+    try:
+        entry_symlink = entry.is_symlink()
+        entry_exists = entry.exists()
+    except OSError as exc:
+        raise DashError(f"cannot inspect {entry}: {exc}") from exc
+    if not entry_symlink:
+        if not entry_exists:
             raise DashError(f"dash entry does not exist: {entry}")
         raise DashError(f"dash entry is not a symlink: {entry}")
 
@@ -159,11 +184,17 @@ def lock_entry(layout: ShlibLayout, name: str) -> LockResult:
 
     _require_lock_directory(layout)
     lock = layout.lock_for(name)
-    if lock.is_symlink():
+    try:
+        lock_symlink = lock.is_symlink()
+        lock_exists = lock.exists()
+        lock_is_file = lock.is_file() if not lock_symlink and lock_exists else False
+    except OSError as exc:
+        raise DashError(f"cannot inspect {lock}: {exc}") from exc
+    if lock_symlink:
         raise DashError(f"lock path is a symlink: {lock}")
-    if lock.exists() and not lock.is_file():
+    if lock_exists and not lock_is_file:
         raise DashError(f"lock path is not a regular file: {lock}")
-    updated = lock.exists()
+    updated = lock_exists
 
     try:
         atomic_write(lock, data, LOCK_MODE)
@@ -197,23 +228,35 @@ def unlock_entry(layout: ShlibLayout, name: str) -> bool:
     """
     validate_name(name)
     locks = layout.locks
-    if locks.is_symlink():
+    try:
+        locks_symlink = locks.is_symlink()
+        locks_exists = locks.exists()
+        locks_is_dir = locks.is_dir() if not locks_symlink and locks_exists else False
+    except OSError as exc:
+        raise DashError(f"cannot inspect {locks}: {exc}") from exc
+    if locks_symlink:
         raise DashError(f"lock directory is a symlink: {locks}")
-    if not locks.exists():
+    if not locks_exists:
         return False
-    if not locks.is_dir():
+    if not locks_is_dir:
         raise DashError(f"lock path is not a directory: {locks}")
 
     lock = layout.lock_for(name)
-    if lock.is_symlink():
+    try:
+        lock_symlink = lock.is_symlink()
+        lock_exists = lock.exists()
+        lock_is_dir = lock.is_dir() if not lock_symlink and lock_exists else False
+    except OSError as exc:
+        raise DashError(f"cannot inspect {lock}: {exc}") from exc
+    if lock_symlink:
         try:
             lock.unlink()
         except OSError as exc:
             raise DashError(f"cannot remove {lock}: {exc}") from exc
         return True
-    if not lock.exists():
+    if not lock_exists:
         return False
-    if lock.is_dir():
+    if lock_is_dir:
         raise DashError(f"lock path is a directory: {lock}")
 
     try:
@@ -245,11 +288,17 @@ def validate_name(name: str) -> None:
 
 def _require_directory(path: Path, *, hint: str) -> None:
     """Require an existing, real directory."""
-    if path.is_symlink():
+    try:
+        path_symlink = path.is_symlink()
+        path_exists = path.exists()
+        path_is_dir = path.is_dir() if not path_symlink and path_exists else False
+    except OSError as exc:
+        raise DashError(f"cannot inspect {path}: {exc}") from exc
+    if path_symlink:
         raise DashError(f"{path} is a symlink; shlib does not support symlinked directories")
-    if not path.exists():
+    if not path_exists:
         raise DashError(f"{path} does not exist; {hint}")
-    if not path.is_dir():
+    if not path_is_dir:
         raise DashError(f"{path} is not a directory")
 
 
@@ -260,7 +309,11 @@ def _require_lock_directory(layout: ShlibLayout) -> None:
 
 def _classify(path: Path) -> tuple[str, Path | None]:
     """Return the dash kind and link target for one child."""
-    if not path.is_symlink():
+    try:
+        is_symlink = path.is_symlink()
+    except OSError as exc:
+        raise DashError(f"cannot inspect {path}: {exc}") from exc
+    if not is_symlink:
         return KIND_NOT_A_LINK, None
 
     target = _link_target(path)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import cast
 
@@ -262,10 +263,111 @@ async def test_diagnose_clean_install(installed: ShlibLayout) -> None:
     payload = cast("dict[str, object]", result.structured_content)
     assert payload["home"] == "~"
     assert payload["exit_code"] == 0
+    assert payload["counts"] == {
+        "findings": 0,
+        "fixable": 0,
+        "manual": 0,
+        "warnings": 0,
+        "errors": 0,
+        "info": 0,
+    }
     assert payload["findings"] == []
     status = payload["status"]
     assert isinstance(status, dict)
     assert cast("dict[str, object]", status)["installation"] == "installed"
+
+
+@pytest.mark.anyio
+async def test_symlinked_shlib_root_is_an_error_for_all_resources(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A symlinked ``~/.shlib`` root never gets followed by any resource."""
+    real = home / "real-shlib"
+    real.mkdir()
+    (home / ".shlib").symlink_to(real, target_is_directory=True)
+    monkeypatch.setenv("HOME", str(home))
+
+    async with Client(mcp, raise_exceptions=True) as client:
+        for uri in URIS:
+            text, payload = await _read_payload(client, uri)
+            assert payload["state"] == "error"
+            assert payload["entries"] == []
+            assert payload["error"] is not None
+            assert "symlink" in str(payload["error"])
+            assert str(home) not in text
+
+
+@pytest.mark.anyio
+async def test_non_directory_shlib_root_is_an_error(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A regular file at ``~/.shlib`` yields an error state, not missing."""
+    (home / ".shlib").write_text("not a directory\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+
+    async with Client(mcp, raise_exceptions=True) as client:
+        _, payload = await _read_payload(client, "lion://shlibs")
+
+    assert payload["state"] == "error"
+    assert payload["entries"] == []
+    assert payload["error"] is not None
+
+
+@pytest.mark.anyio
+async def test_unreadable_directory_resource_does_not_raise(
+    installed: ShlibLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A metadata error while checking a directory becomes an error payload."""
+    original = Path.is_symlink
+
+    def fail_is_symlink(self: Path) -> bool:
+        if self == installed.shlibs:
+            raise PermissionError("denied")
+        return original(self)
+
+    monkeypatch.setattr(Path, "is_symlink", fail_is_symlink)
+
+    async with Client(mcp, raise_exceptions=True) as client:
+        _, payload = await _read_payload(client, "lion://shlibs")
+
+    assert payload["state"] == "error"
+    assert payload["entries"] == []
+    assert payload["error"] is not None
+    assert "cannot be inspected" in str(payload["error"])
+
+
+@pytest.mark.anyio
+async def test_relative_dash_targets_are_normalized(installed: ShlibLayout) -> None:
+    """Relative dash link targets are displayed lexically normalized."""
+    dotfiles = installed.home / "dotfiles"
+    dotfiles.mkdir()
+    target = dotfiles / "gitconfig"
+    target.write_text("value = 1\n", encoding="utf-8")
+    (installed.dash / "gitconfig").symlink_to(Path("../../dotfiles/gitconfig"))
+
+    async with Client(mcp, raise_exceptions=True) as client:
+        _, payload = await _read_payload(client, "lion://dash/entries")
+
+    assert _entry(_entries(payload), "gitconfig")["target"] == "~/dotfiles/gitconfig"
+
+
+@pytest.mark.anyio
+async def test_dash_entries_cover_non_file_kinds_and_hidden_entries(installed: ShlibLayout, home: Path) -> None:
+    """Directory, other and non-link kinds are classified; hidden entries are skipped."""
+    folder = home / "folder"
+    folder.mkdir()
+    fifo = home / "fifo"
+    os.mkfifo(fifo)
+    (installed.dash / "folder").symlink_to(folder)
+    (installed.dash / "other").symlink_to(fifo)
+    (installed.dash / "plain").write_text("x\n", encoding="utf-8")
+    (installed.dash / ".hidden").symlink_to(folder)
+
+    async with Client(mcp, raise_exceptions=True) as client:
+        _, payload = await _read_payload(client, "lion://dash/entries")
+
+    assert _names(payload) == ["folder", "other", "plain"]
+    entries = _entries(payload)
+    assert _entry(entries, "folder")["kind"] == "dir"
+    assert _entry(entries, "other")["kind"] == "other"
+    assert _entry(entries, "plain")["kind"] == "not-a-link"
+    assert _entry(entries, "plain")["target"] is None
 
 
 @pytest.mark.anyio

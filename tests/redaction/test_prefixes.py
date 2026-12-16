@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 import lion.secret_prefixes as prefix_module
+from lion.redaction import find_secrets
 from lion.secret_prefixes import (
     DEFAULT_PREFIXES,
     MAX_PREFIX_FILE_BYTES,
@@ -242,3 +243,32 @@ def test_read_error_falls_back_to_defaults(tmp_path: Path, monkeypatch: pytest.M
 def test_prefix_module_file_limit_is_stable() -> None:
     """The documented file limit is 64 KiB."""
     assert prefix_module.MAX_PREFIX_FILE_BYTES == 64 * 1024
+
+
+def test_oversized_tail_numbers_are_reported_without_a_value() -> None:
+    """Very long digit fields become a line problem instead of a ValueError."""
+    digits = "9" * 5000
+    config = _parse(f"acme_ kind {digits}\nacme_ kind 20 {digits}\n")
+
+    assert len(config.problems) == 2
+    assert [problem.line for problem in config.problems] == [1, 2]
+    assert all(digits not in problem.message for problem in config.problems)
+    assert all(rule.prefix != "acme_" for rule in config.rules)
+
+
+def test_disabled_prefix_is_not_detected() -> None:
+    """A disabled rule is excluded from effective detection."""
+    token = "ghp_aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW"
+    config = _parse("!ghp_\n")
+
+    assert find_secrets(f'X="{token}"', prefixes=effective_rules(config)) == ()
+    assert find_secrets(f'X="{token}"') != ()
+
+
+def test_max_tail_limits_the_tail_length() -> None:
+    """A tail longer than max_tail is not reported; a shorter one is."""
+    config = _parse("acme_ acme-token 5 5\n")
+    rules = effective_rules(config)
+
+    assert find_secrets('X="acme_abcde"', prefixes=rules) != ()
+    assert find_secrets('X="acme_abcdef"', prefixes=rules) == ()

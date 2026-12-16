@@ -4,8 +4,24 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import sys
 from pathlib import Path
+
+
+def display_name(name: str) -> str:
+    """Return ``name`` with non-printable characters escaped for terminal output.
+
+    Args:
+        name: Entry or component name to display.
+
+    Returns:
+        The name unchanged when all characters are printable, otherwise the
+        ASCII-escaped form.
+    """
+    if all(character.isprintable() for character in name):
+        return name
+    return name.encode("unicode_escape").decode("ascii")
 
 
 def display_path(path: Path, home: Path) -> str:
@@ -16,28 +32,33 @@ def display_path(path: Path, home: Path) -> str:
         home: Home directory used for abbreviation.
 
     Returns:
-        A user-facing path string.
+        A user-facing path string with non-printable characters escaped.
     """
     try:
         relative = path.relative_to(home)
     except ValueError:
-        return str(path)
+        return display_name(str(path))
     if str(relative) == ".":
         return "~"
-    return f"~/{relative}"
+    return f"~/{display_name(str(relative))}"
 
 
 def display_text(text: str, home: Path) -> str:
-    """Abbreviate occurrences of ``home`` inside a message.
+    """Abbreviate path-boundary occurrences of ``home`` inside a message.
 
     Args:
         text: Message to abbreviate.
         home: Home directory used for abbreviation.
 
     Returns:
-        The message with ``home`` replaced by ``~``.
+        The message with ``home`` replaced by ``~`` when it appears as a path
+        prefix; longer paths such as ``/home/ab`` are left unchanged.
     """
-    return text.replace(str(home), "~")
+    home_text = str(home)
+    if not home_text or home == home.parent:
+        return text
+    pattern = re.compile(r"(?<![A-Za-z0-9._/-])" + re.escape(home_text) + r"(?=$|[^A-Za-z0-9._-])")
+    return pattern.sub("~", text)
 
 
 def short_digest(digest: str) -> str:

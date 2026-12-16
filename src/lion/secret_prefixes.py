@@ -180,7 +180,11 @@ def parse_prefixes(
             if _DIGITS_PATTERN.fullmatch(fields[2]) is None:
                 problems.append(PrefixProblem(number, "invalid entry: min_tail is not a number"))
                 continue
-            min_tail = int(fields[2])
+            try:
+                min_tail = int(fields[2])
+            except ValueError:
+                problems.append(PrefixProblem(number, "invalid entry: min_tail is too large"))
+                continue
             if min_tail < 1:
                 problems.append(PrefixProblem(number, "invalid entry: min_tail must be positive"))
                 continue
@@ -189,7 +193,11 @@ def parse_prefixes(
             if _DIGITS_PATTERN.fullmatch(fields[3]) is None:
                 problems.append(PrefixProblem(number, "invalid entry: max_tail is not a number"))
                 continue
-            max_tail = int(fields[3])
+            try:
+                max_tail = int(fields[3])
+            except ValueError:
+                problems.append(PrefixProblem(number, "invalid entry: max_tail is too large"))
+                continue
             if max_tail < min_tail:
                 problems.append(PrefixProblem(number, "invalid entry: max_tail is smaller than min_tail"))
                 continue

@@ -15,10 +15,11 @@ from lion.dash.registry import (
     KIND_DIR,
     KIND_NOT_A_LINK,
     KIND_OTHER,
+    is_valid_name,
     list_entries,
     unlock_entry,
 )
-from lion.output import display_path, display_text
+from lion.output import display_name, display_path, display_text
 from lion.redaction import (
     MAX_SCAN_BYTES,
     RedactionKeyError,
@@ -95,9 +96,14 @@ def collect_diagnosis(layout: ShlibLayout, *, deep: bool = False) -> DiagnosisRe
                 hint="run `lion shlib install`",
             )
         )
+        findings.extend(_inconsistent_findings(status, home))
         return _report(layout, status, findings)
 
-    if layout.root.is_symlink() or not layout.root.is_dir():
+    try:
+        root_usable = not layout.root.is_symlink() and layout.root.is_dir()
+    except OSError:
+        root_usable = False
+    if not root_usable:
         findings.extend(_inconsistent_findings(status, home))
         if not findings:
             findings.append(
@@ -146,17 +152,27 @@ def plan_fixes(layout: ShlibLayout) -> FixPlan:
     """
     root = layout.root
     home = layout.home
-    if root.is_symlink():
+    try:
+        root_symlink = root.is_symlink()
+        root_exists = root.exists()
+        root_is_dir = root.is_dir() if not root_symlink and root_exists else False
+    except OSError as exc:
+        return FixPlan((), refused=f"cannot inspect {display_path(root, home)}: {exc}")
+    if root_symlink:
         return FixPlan((), refused=f"{display_path(root, home)} is a symlink; refusing to fix anything")
-    if not root.exists():
+    if not root_exists:
         return FixPlan((), refused=f"{display_path(root, home)} is missing; run `lion shlib install`")
-    if not root.is_dir():
+    if not root_is_dir:
         return FixPlan((), refused=f"{display_path(root, home)} is not a directory; refusing to fix anything")
 
     actions: list[FixAction] = []
     for name in _DIRECTORIES:
         path = _directory(layout, name)
-        if not path.exists() and not path.is_symlink():
+        try:
+            missing = not path.exists() and not path.is_symlink()
+        except OSError:
+            missing = False
+        if missing:
             actions.append(
                 FixAction(
                     kind="create_dir",
@@ -167,7 +183,11 @@ def plan_fixes(layout: ShlibLayout) -> FixPlan:
             )
 
     key = layout.redaction_key
-    if not key.exists() and not key.is_symlink():
+    try:
+        key_missing = not key.exists() and not key.is_symlink()
+    except OSError:
+        key_missing = False
+    if key_missing:
         actions.append(
             FixAction(
                 kind="create_key",
@@ -180,7 +200,11 @@ def plan_fixes(layout: ShlibLayout) -> FixPlan:
     if _is_real_directory(layout.dash) and _is_real_directory(layout.locks):
         for lock in _lock_files(layout.locks):
             name = lock.name[: -len(".lock")]
-            if not exists(layout.dash / name):
+            try:
+                orphaned = not exists(layout.dash / name)
+            except OSError:
+                orphaned = False
+            if orphaned and is_valid_name(name):
                 actions.append(
                     FixAction(
                         kind="remove_lock",
@@ -196,7 +220,10 @@ def plan_fixes(layout: ShlibLayout) -> FixPlan:
         notes.append(f"creating {display_path(layout.shlibs, home)} restores no content; original shlib files are gone")
     dash_created = any(action.kind == "create_dir" and action.path == layout.dash for action in actions)
     if dash_created and _is_real_directory(layout.locks) and _lock_files(layout.locks):
-        notes.append("pre-existing locks will be classified as orphaned only on a later explicit `lion doctor --fix`")
+        notes.append(
+            "pre-existing locks are reported as orphaned now; their removal stays deferred to a later explicit "
+            "`lion doctor --fix`"
+        )
     return FixPlan(tuple(actions), tuple(notes))
 
 
@@ -319,7 +346,10 @@ def _cleanup_findings(layout: ShlibLayout, status: StatusReport) -> list[Finding
 
 def _cleanup_size(state: str) -> str:
     """Return the human-readable size part of a status cleanup state."""
-    return state[4:] if state.startswith("yes ") else state
+    size = state[4:] if state.startswith("yes ") else state
+    if size.startswith("(") and size.endswith(")"):
+        return size[1:-1]
+    return size
 
 
 def _directory_findings(layout: ShlibLayout) -> list[Finding]:
@@ -329,7 +359,22 @@ def _directory_findings(layout: ShlibLayout) -> list[Finding]:
     for name in _DIRECTORIES:
         path = _directory(layout, name)
         display = display_path(path, home)
-        if path.is_symlink() or (path.exists() and not path.is_dir()):
+        try:
+            path_symlink = path.is_symlink()
+            path_exists = path.exists()
+            path_is_dir = path.is_dir() if not path_symlink and path_exists else False
+        except OSError as exc:
+            findings.append(
+                Finding(
+                    code="shlib.invalid_dir",
+                    severity=ERROR,
+                    summary=f"cannot inspect {display}: {exc}",
+                    path=path,
+                    hint="inspect it manually; doctor never follows or replaces it",
+                )
+            )
+            continue
+        if path_symlink or (path_exists and not path_is_dir):
             findings.append(
                 Finding(
                     code="shlib.invalid_dir",
@@ -340,7 +385,7 @@ def _directory_findings(layout: ShlibLayout) -> list[Finding]:
                 )
             )
             continue
-        if path.exists():
+        if path_exists:
             continue
         if name == "shlibs":
             summary = f"{display} is missing; --fix creates it, but its content is not restored"
@@ -529,14 +574,14 @@ def _watch_finding(finding: WatchFinding) -> Finding | None:
             code="dash.locked_changed",
             severity=WARNING,
             summary=f"dash entry {finding.name!r} {what}",
-            hint=f"restore the target or run `lion dash lock -- {shlex.quote(finding.name)}`",
+            hint=f"restore the target or run `lion dash lock -- {shlex.quote(display_name(finding.name))}`",
         )
     if finding.kind == "missing":
         return Finding(
             code="dash.missing_target",
             severity=WARNING,
             summary=f"dash entry {finding.name!r} has a missing target",
-            hint=f"restore the target or run `lion dash lock -- {shlex.quote(finding.name)}`",
+            hint=f"restore the target or run `lion dash lock -- {shlex.quote(display_name(finding.name))}`",
         )
     if finding.kind == "too_large":
         return Finding(
@@ -577,7 +622,19 @@ def _lock_findings(layout: ShlibLayout) -> list[Finding]:
         if child.name.startswith(".") or not child.name.endswith(".lock"):
             continue
         name = child.name[: -len(".lock")]
-        if child.is_symlink() or not child.is_file():
+        try:
+            child_bad = child.is_symlink() or not child.is_file()
+        except OSError as exc:
+            findings.append(
+                Finding(
+                    code="locks.scan_error",
+                    severity=ERROR,
+                    summary=f"cannot inspect {display_path(child, home)}: {exc}",
+                    path=child,
+                )
+            )
+            continue
+        if child_bad:
             findings.append(
                 Finding(
                     code="dash.lock_not_regular",
@@ -590,14 +647,29 @@ def _lock_findings(layout: ShlibLayout) -> list[Finding]:
             continue
         if not dash_exists:
             continue
-        if not exists(layout.dash / name):
+        try:
+            dash_entry_exists = exists(layout.dash / name)
+        except OSError as exc:
+            findings.append(
+                Finding(
+                    code="locks.scan_error",
+                    severity=ERROR,
+                    summary=f"cannot inspect {display_path(layout.dash / name, home)}: {exc}",
+                    path=child,
+                )
+            )
+            continue
+        if not dash_entry_exists:
+            fixable = is_valid_name(name)
+            hint = None if fixable else "remove the lock manually; the name is not a valid dash entry name"
             findings.append(
                 Finding(
                     code="locks.orphan",
                     severity=WARNING,
                     summary=f"{display_path(child, home)} has no dash entry",
                     path=child,
-                    fixable=True,
+                    fixable=fixable,
+                    hint=hint,
                 )
             )
     return findings
@@ -861,7 +933,10 @@ def _directory(layout: ShlibLayout, name: str) -> Path:
 
 def _is_real_directory(path: Path) -> bool:
     """Return whether ``path`` is a real directory and not a symlink."""
-    return not path.is_symlink() and path.is_dir()
+    try:
+        return not path.is_symlink() and path.is_dir()
+    except OSError:
+        return False
 
 
 def _shell_ref(path: Path, home: Path) -> str:
@@ -871,8 +946,8 @@ def _shell_ref(path: Path, home: Path) -> str:
     try:
         relative = path.relative_to(home)
     except ValueError:
-        return shlex.quote(str(path))
-    return "~/" + "/".join(shlex.quote(part) for part in relative.parts)
+        return shlex.quote(display_name(str(path)))
+    return "~/" + "/".join(shlex.quote(display_name(part)) for part in relative.parts)
 
 
 def _is_sourced(name: str) -> bool:
@@ -886,13 +961,14 @@ def _lock_files(directory: Path) -> list[Path]:
         children = list(directory.iterdir())
     except OSError:
         return []
-    return [
-        child
-        for child in sorted(children, key=lambda path: path.name)
-        if (
-            not child.name.startswith(".")
-            and child.name.endswith(".lock")
-            and not child.is_symlink()
-            and child.is_file()
-        )
-    ]
+    files: list[Path] = []
+    for child in sorted(children, key=lambda path: path.name):
+        if child.name.startswith(".") or not child.name.endswith(".lock"):
+            continue
+        try:
+            if child.is_symlink() or not child.is_file():
+                continue
+        except OSError:
+            continue
+        files.append(child)
+    return files

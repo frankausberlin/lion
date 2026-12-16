@@ -7,6 +7,8 @@ import shlex
 import shutil
 from pathlib import Path
 
+import pytest
+
 from lion.doctor import collect_diagnosis
 from lion.redaction import MAX_SCAN_BYTES
 from lion.shlib.layout import ShlibLayout
@@ -461,3 +463,87 @@ def test_user_prefix_is_used_by_doctor(installed: ShlibLayout) -> None:
 
     assert "acme-token" in finding.summary
     assert "rule prefix.acme" in (finding.detail or "")
+
+
+def test_not_installed_with_status_issue_is_an_error(home: Path, layout: ShlibLayout) -> None:
+    """An inconsistent status issue is reported even without an installation."""
+    target = home / "real.zshrc"
+    target.write_text("export ORIGINAL=1\n", encoding="utf-8")
+    (home / ".zshrc").unlink()
+    (home / ".zshrc").symlink_to(target)
+
+    report = collect_diagnosis(layout)
+
+    assert report.exit_code == 2
+    assert "shlib.not_installed" in _codes(layout)
+    assert any(finding.code == "shlib.inconsistent" for finding in report.findings)
+
+
+def test_cleanup_summary_has_no_double_parentheses(installed: ShlibLayout) -> None:
+    """Cleanup size wording is formatted with one pair of parentheses."""
+    installed.original.write_text("old\n", encoding="utf-8")
+    (installed.shlibs / "99-unsorted.sh").write_bytes(b"")
+
+    report = collect_diagnosis(installed)
+    summaries = [finding.summary for finding in report.findings if finding.code.startswith("shlib.cleanup")]
+
+    assert any("(4 bytes)" in summary for summary in summaries)
+    assert any("(empty)" in summary for summary in summaries)
+    assert all("((" not in summary for summary in summaries)
+
+
+def test_oversized_prefix_number_does_not_crash_doctor(installed: ShlibLayout) -> None:
+    """A huge digit field in the prefix overlay becomes a warning finding."""
+    digits = "9" * 5000
+    installed.secret_prefixes.write_text(f"acme_ token {digits}\n", encoding="utf-8")
+
+    report = collect_diagnosis(installed)
+
+    finding = next(finding for finding in report.findings if finding.code == "prefixes.invalid")
+    assert finding.line == 1
+    assert digits not in finding.summary
+    assert digits not in repr(finding)
+
+
+def test_invalid_orphan_lock_name_is_not_fixable(installed: ShlibLayout) -> None:
+    """A lock with control characters is reported but never marked fixable."""
+    lock = installed.locks / "bad\nname.lock"
+    lock.write_bytes(b"x")
+
+    report = collect_diagnosis(installed)
+    finding = next(finding for finding in report.findings if finding.code == "locks.orphan")
+
+    assert not finding.fixable
+    assert finding.hint is not None
+    assert "manual" in finding.hint
+
+
+def test_control_characters_in_hints_are_escaped(installed: ShlibLayout, home: Path) -> None:
+    """A control character in a broken dash link name is not printed raw."""
+    (installed.dash / "bad\x1bname").symlink_to(home / "missing")
+
+    report = collect_diagnosis(installed)
+    finding = next(finding for finding in report.findings if finding.code == "dash.broken_link")
+
+    assert finding.hint is not None
+    assert "\x1b" not in finding.hint
+    assert "\\x1b" in finding.hint
+
+
+def test_uninspectable_lock_metadata_is_reported_without_raising(
+    installed: ShlibLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A metadata error on the lock file becomes an inconsistent finding."""
+    original = Path.is_file
+
+    def fail_is_file(self: Path) -> bool:
+        if self == installed.lock_file:
+            raise PermissionError("denied")
+        return original(self)
+
+    monkeypatch.setattr(Path, "is_file", fail_is_file)
+
+    report = collect_diagnosis(installed)
+
+    assert report.exit_code == 2
+    assert any(finding.code == "shlib.inconsistent" for finding in report.findings)

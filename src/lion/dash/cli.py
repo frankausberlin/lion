@@ -9,7 +9,7 @@ import typer
 from lion.cli_common import fail, layout_or_exit
 from lion.dash.errors import DashError
 from lion.dash.registry import LockResult, list_entries, lock_entry, lockable_entry_names, unlock_entry
-from lion.output import display_path, short_digest
+from lion.output import display_name, display_path, short_digest
 from lion.shlib.errors import ShlibError
 from lion.shlib.layout import ShlibLayout
 
@@ -40,7 +40,7 @@ def list_command(home: HomeOption = None) -> None:
         return
     for entry in entries:
         state = "locked" if entry.locked else "unlocked"
-        line = f"{entry.name}: {state}, {entry.kind}"
+        line = f"{display_name(entry.name)}: {state}, {entry.kind}"
         if entry.target is not None:
             line += f" -> {display_path(entry.target, layout.home)}"
         typer.echo(line)
@@ -52,7 +52,7 @@ def _complete_lock_name(ctx: typer.Context, incomplete: str) -> list[str]:
     try:
         layout = ShlibLayout.from_option(home if isinstance(home, str) else None)
         names = lockable_entry_names(layout)
-    except (DashError, ShlibError):
+    except (DashError, ShlibError, OSError):
         return []
     return [name for name in names if name.startswith(incomplete)]
 
@@ -86,15 +86,15 @@ def unlock_command(
     except DashError as exc:
         fail(exc, layout.home)
     if removed:
-        typer.echo(f"unlocked {name}")
+        typer.echo(f"unlocked {display_name(name)}")
     else:
-        typer.echo(f"no lock for {name}")
+        typer.echo(f"no lock for {display_name(name)}")
 
 
 def _print_lock_result(result: LockResult, layout: ShlibLayout) -> None:
     """Print the lock summary without revealing file contents."""
     prefix = "updated" if result.updated else "locked"
     typer.echo(
-        f"{prefix} {result.name}: {display_path(result.target, layout.home)} "
+        f"{prefix} {display_name(result.name)}: {display_path(result.target, layout.home)} "
         f"({result.size} bytes, sha256:{short_digest(result.sha256)})"
     )

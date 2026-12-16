@@ -12,8 +12,9 @@ just mcp-dev   # open the pinned MCP Inspector and run `lion mcp` (requires Node
 The server uses the current user's home directory. There is no `--home` flag
 yet (see [roadmap.md](roadmap.md)); for manual tests point `HOME` at a
 throwaway directory.
-`diagnose` always uses the three built-in detection stages; the optional
-Gitleaks stage of `lion doctor --deep` is not available over MCP.
+`diagnose` always uses both built-in detection stages (prefix rules and
+context rules); the optional Gitleaks stage of `lion doctor --deep` is not
+available over MCP.
 
 ## Resources
 
@@ -39,9 +40,9 @@ Every resource returns `application/json` with the same envelope:
 - `state` is `ok`, `missing` or `error`.
 - `missing` means the directory does not exist, including a home without a
   shlib installation.
-- `error` covers a symlinked directory, a non-directory and a read failure.
-  `error` then contains a value-free path and reason; resources never raise for
-  these cases and never produce a traceback.
+- `error` covers a symlinked `~/.shlib` root or resource directory, a
+  non-directory and a read failure. `error` then contains a value-free path and
+  reason; resources never raise for these cases and never produce a traceback.
 - `home` is always displayed as `~`.
 
 File entries in `lion://shlibs` and `lion://exports`:

@@ -36,7 +36,8 @@ Template.
 - `just test-agent` ruft `LUPYSTA_AGENT=1 uv run pytest tests/agent -v -s` auf.
 - Der Runner sucht rekursiv nach `test_*.py` unter `tests/agent/`, ohne
   Testmodule zu importieren. Suchfehler brechen laut ab; ein fehlendes
-  Verzeichnis gilt als leere Suite. Verschachtelte Ablagen wie
+  Verzeichnis gilt als leere Suite, ein symlinktes oder nicht-Verzeichnis am
+  Suite-Pfad ist ein Fehler. Verschachtelte Ablagen wie
   `tests/agent/providers/test_live.py` sind erlaubt.
 - Agent-Tests laufen nie in der CI.
 
@@ -46,6 +47,7 @@ Template.
 | --- | --- |
 | Keine `test_*.py`-Dateien (auch verschachtelt) | Hinweis, Exitcode 0, kein `uv`, kein Provider. |
 | Suite-Verzeichnis nicht durchsuchbar | Laute Fehlermeldung, Exitcode 1. |
+| Suite-Pfad ist ein Symlink oder kein Verzeichnis | Laute Fehlermeldung, Exitcode 1. |
 | Dateien vorhanden, `uv` fehlt | Laute Fehlermeldung, Exitcode 1. |
 | Test schlägt fehl | Exitcode 1. |
 | Test oder Modul wird übersprungen | Fehler im opt-in-Lauf, kein stiller grüner Lauf. |

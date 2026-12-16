@@ -47,15 +47,44 @@ def test_create_key_removes_partial_file_on_failure(tmp_path: Path, monkeypatch:
     """A failed key write does not leave a partial key behind."""
     path = tmp_path / ".redaction-key"
 
-    def fail_chmod(target: object, mode: int) -> None:
+    def fail_chmod(descriptor: int, mode: int) -> None:
         raise OSError("chmod failed")
 
-    monkeypatch.setattr("lion.redaction.os.chmod", fail_chmod)
+    monkeypatch.setattr(redaction_module.os, "fchmod", fail_chmod)
 
     with pytest.raises(OSError, match="chmod failed"):
         create_key(path)
 
     assert not path.exists()
+
+
+def test_create_key_cleans_up_when_randomness_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failure before the descriptor is wrapped leaves no file behind."""
+    path = tmp_path / ".redaction-key"
+
+    def fail_urandom(size: int) -> bytes:
+        raise OSError("no entropy")
+
+    monkeypatch.setattr(redaction_module.os, "urandom", fail_urandom)
+
+    with pytest.raises(OSError, match="no entropy"):
+        create_key(path)
+
+    assert not path.exists()
+
+
+def test_create_key_refuses_symlink(tmp_path: Path) -> None:
+    """A symlink at the key path is never replaced."""
+    target = tmp_path / "target"
+    target.write_bytes(b"x" * KEY_SIZE)
+    path = tmp_path / ".redaction-key"
+    path.symlink_to(target)
+
+    with pytest.raises(FileExistsError):
+        create_key(path)
+
+    assert path.is_symlink()
+    assert target.read_bytes() == b"x" * KEY_SIZE
 
 
 def test_read_key_returns_none_when_missing(tmp_path: Path) -> None:
@@ -67,6 +96,7 @@ def test_read_key_returns_bytes(tmp_path: Path) -> None:
     """A valid key is returned unchanged."""
     path = tmp_path / ".redaction-key"
     path.write_bytes(b"k" * KEY_SIZE)
+    path.chmod(KEY_MODE)
 
     assert read_key(path) == b"k" * KEY_SIZE
 
@@ -95,8 +125,19 @@ def test_read_key_rejects_wrong_size(tmp_path: Path) -> None:
     """Empty and short keys are invalid."""
     path = tmp_path / ".redaction-key"
     path.write_bytes(b"")
+    path.chmod(KEY_MODE)
 
     with pytest.raises(RedactionKeyError, match="exactly 32 bytes"):
+        read_key(path)
+
+
+def test_read_key_rejects_group_or_other_readable_mode(tmp_path: Path) -> None:
+    """A key with group or other permission bits is refused."""
+    path = tmp_path / ".redaction-key"
+    path.write_bytes(b"k" * KEY_SIZE)
+    path.chmod(0o644)
+
+    with pytest.raises(RedactionKeyError, match="expected 0600"):
         read_key(path)
 
 
@@ -104,16 +145,30 @@ def test_read_key_reports_read_errors(tmp_path: Path, monkeypatch: pytest.Monkey
     """An unreadable key is an error, not a missing key."""
     path = tmp_path / ".redaction-key"
     path.write_bytes(b"k" * KEY_SIZE)
-    original = Path.read_bytes
+    path.chmod(KEY_MODE)
 
-    def fail_read(self: Path) -> bytes:
-        if self == path:
-            raise OSError("denied")
-        return original(self)
+    def fail_read(descriptor: int, count: int) -> bytes:
+        raise OSError("denied")
 
-    monkeypatch.setattr(Path, "read_bytes", fail_read)
+    monkeypatch.setattr(redaction_module.os, "read", fail_read)
 
     with pytest.raises(RedactionKeyError, match="cannot read"):
+        read_key(path)
+
+
+def test_read_key_reports_inspection_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An inspection error is translated instead of escaping as OSError."""
+    path = tmp_path / ".redaction-key"
+    original = Path.is_symlink
+
+    def fail_is_symlink(self: Path) -> bool:
+        if self == path:
+            raise PermissionError("denied")
+        return original(self)
+
+    monkeypatch.setattr(Path, "is_symlink", fail_is_symlink)
+
+    with pytest.raises(RedactionKeyError, match="cannot inspect"):
         read_key(path)
 
 

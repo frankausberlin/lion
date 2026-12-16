@@ -44,11 +44,28 @@ def load_reference(layout: ShlibLayout, current: bytes) -> Reference:
         ShlibError: If the lock file is unusable or no reference can be
             determined.
     """
+    locks = layout.locks
     lock_file = layout.lock_file
-    if lock_file.is_symlink():
+    try:
+        locks_symlink = locks.is_symlink()
+        locks_exists = locks.exists()
+        locks_is_dir = locks.is_dir() if not locks_symlink and locks_exists else False
+    except OSError as exc:
+        raise ShlibError(f"cannot inspect {locks}: {exc}") from exc
+    if locks_symlink:
+        raise ShlibError(f"{locks} is a symlink; refusing to use a lock from a symlinked directory")
+    if locks_exists and not locks_is_dir:
+        raise ShlibError(f"{locks} is not a directory")
+    try:
+        lock_symlink = lock_file.is_symlink()
+        lock_exists = lock_file.exists()
+        lock_is_file = lock_file.is_file() if not lock_symlink and lock_exists else False
+    except OSError as exc:
+        raise ShlibError(f"cannot inspect {lock_file}: {exc}") from exc
+    if lock_symlink:
         raise ShlibError(f"{lock_file} is a symlink; refusing to use it as a reference")
-    if lock_file.exists():
-        if not lock_file.is_file():
+    if lock_exists:
+        if not lock_is_file:
             raise ShlibError(f"{lock_file} is not a regular file")
         try:
             data = lock_file.read_bytes()

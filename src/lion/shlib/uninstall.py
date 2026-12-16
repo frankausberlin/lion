@@ -5,10 +5,12 @@ from __future__ import annotations
 import re
 import shlex
 import stat
+import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from lion.output import display_name
 from lion.shlib.errors import ShlibError
 from lion.shlib.files import atomic_write
 from lion.shlib.layout import ShlibLayout
@@ -140,7 +142,14 @@ def flatten(layout: ShlibLayout, backup: Path) -> FlattenedConfig:
             an export name is invalid or an export value contains a NUL byte.
     """
     shlibs = layout.shlibs
-    if not shlibs.is_dir():
+    try:
+        shlibs_symlink = shlibs.is_symlink()
+        shlibs_is_dir = shlibs.is_dir() if not shlibs_symlink else False
+    except OSError as exc:
+        raise ShlibError(f"cannot inspect {shlibs}: {exc}") from exc
+    if shlibs_symlink:
+        raise ShlibError(f"{shlibs} is a symlink; refusing to build a flattened .zshrc from a damaged tree")
+    if not shlibs_is_dir:
         raise ShlibError(f"{shlibs} is missing; refusing to build a flattened .zshrc from a damaged tree")
 
     exports = _read_exports(layout.exports)
@@ -188,21 +197,50 @@ def plan_uninstall(layout: ShlibLayout, *, force: bool = False) -> UninstallPlan
             read or the lock check requires ``--force``.
     """
     root = layout.root
-    if root.is_symlink():
+    try:
+        root_symlink = root.is_symlink()
+        root_exists = root.exists()
+        root_is_dir = root.is_dir() if not root_symlink and root_exists else False
+    except OSError as exc:
+        raise ShlibError(f"cannot inspect {root}: {exc}") from exc
+    if root_symlink:
         raise ShlibError(f"{root} is a symlink; refusing to uninstall it")
-    if not root.is_dir():
+    if not root_exists:
         raise ShlibError(f"{root} does not exist; nothing to uninstall")
-    if not layout.shlibs.is_dir():
-        raise ShlibError(f"{layout.shlibs} is missing; refusing to guess from a damaged shlib tree")
+    if not root_is_dir:
+        raise ShlibError(f"{root} is not a directory; refusing to uninstall it")
+
+    for path, label in (
+        (layout.shlibs, "shlibs"),
+        (layout.exports, "exports"),
+        (layout.locks, "locks"),
+    ):
+        try:
+            path_symlink = path.is_symlink()
+            path_exists = path.exists()
+            path_is_dir = path.is_dir() if not path_symlink and path_exists else False
+        except OSError as exc:
+            raise ShlibError(f"cannot inspect {path}: {exc}") from exc
+        if path_symlink:
+            raise ShlibError(f"{path} is a symlink; refusing to uninstall the shlib tree")
+        if label == "shlibs" and not path_is_dir:
+            raise ShlibError(f"{path} is missing; refusing to guess from a damaged shlib tree")
+        if label != "shlibs" and path_exists and not path_is_dir:
+            raise ShlibError(f"{path} is not a directory")
 
     zshrc = layout.zshrc
-    if zshrc.is_symlink():
+    try:
+        zshrc_symlink = zshrc.is_symlink()
+        zshrc_exists = zshrc.exists()
+        zshrc_is_file = zshrc.is_file() if not zshrc_symlink and zshrc_exists else False
+    except OSError as exc:
+        raise ShlibError(f"cannot inspect {zshrc}: {exc}") from exc
+    if zshrc_symlink:
         raise ShlibError(f"{zshrc} is a symlink; shlib does not overwrite symlinked configuration files")
 
     warnings: list[str] = []
-    zshrc_exists = zshrc.exists()
     if zshrc_exists:
-        if not zshrc.is_file():
+        if not zshrc_is_file:
             raise ShlibError(f"{zshrc} is not a regular file")
         try:
             current = zshrc.read_bytes()
@@ -211,7 +249,15 @@ def plan_uninstall(layout: ShlibLayout, *, force: bool = False) -> UninstallPlan
             raise ShlibError(f"cannot read {zshrc}: {exc}") from exc
 
         lock_file = layout.lock_file
-        if lock_file.is_file():
+        try:
+            lock_symlink = lock_file.is_symlink()
+            lock_exists = lock_file.exists()
+            lock_is_file = lock_file.is_file() if not lock_symlink and lock_exists else False
+        except OSError as exc:
+            raise ShlibError(f"cannot inspect {lock_file}: {exc}") from exc
+        if lock_symlink:
+            raise ShlibError(f"{lock_file} is a symlink; refusing to use it as a lock reference")
+        if lock_is_file:
             try:
                 locked = lock_file.read_bytes()
             except OSError as exc:
@@ -220,6 +266,8 @@ def plan_uninstall(layout: ShlibLayout, *, force: bool = False) -> UninstallPlan
                 if not force:
                     raise ShlibError(f"{zshrc} differs from {lock_file}; review the difference or rerun with --force")
                 warnings.append(f"{zshrc} differs from {lock_file}; continuing because --force was given")
+        elif lock_exists:
+            raise ShlibError(f"{lock_file} is not a regular file")
         elif not force:
             raise ShlibError(f"{lock_file} is missing; rerun with --force to discard manual .zshrc changes")
         else:
@@ -227,8 +275,19 @@ def plan_uninstall(layout: ShlibLayout, *, force: bool = False) -> UninstallPlan
     else:
         zshrc_mode = 0o644
 
-    backup = _backup_path(root, _utc_timestamp())
+    try:
+        backup = _backup_path(root, _utc_timestamp())
+    except OSError as exc:
+        raise ShlibError(f"cannot determine a backup path next to {root}: {exc}") from exc
     flattened = flatten(layout, backup)
+    if flattened.secrets_content is not None:
+        secrets_file = root / SECRETS_NAME
+        try:
+            secrets_exists = secrets_file.exists() or secrets_file.is_symlink()
+        except OSError as exc:
+            raise ShlibError(f"cannot inspect {secrets_file}: {exc}") from exc
+        if secrets_exists:
+            raise ShlibError(f"{secrets_file} already exists; refusing to overwrite it")
     return UninstallPlan(
         layout=layout,
         zshrc=zshrc,
@@ -264,8 +323,8 @@ def apply_uninstall(plan: UninstallPlan) -> UninstallReport:
         ShlibError: If the secrets file or the flattened file cannot be written
             or the tree cannot be moved to its backup location.
     """
+    secrets_file = plan.layout.root / SECRETS_NAME
     if plan.secrets_content is not None:
-        secrets_file = plan.layout.root / SECRETS_NAME
         try:
             atomic_write(secrets_file, plan.secrets_content, 0o600)
         except OSError as exc:
@@ -277,9 +336,16 @@ def apply_uninstall(plan: UninstallPlan) -> UninstallReport:
         atomic_write(plan.zshrc, plan.content, plan.zshrc_mode)
     except OSError as exc:
         if plan.secrets_content is not None:
-            raise ShlibError(
-                f"cannot write {plan.zshrc}: {exc}; {plan.layout.root / SECRETS_NAME} remains in {plan.layout.root}"
-            ) from exc
+            try:
+                secrets_file.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as cleanup_exc:
+                raise ShlibError(
+                    f"cannot write {plan.zshrc}: {exc}; {secrets_file} remains in {plan.layout.root}, "
+                    f"and removing it failed: {cleanup_exc}"
+                ) from exc
+            raise ShlibError(f"cannot write {plan.zshrc}: {exc}; {plan.layout.root} was left unchanged") from exc
         raise ShlibError(f"cannot write {plan.zshrc}: {exc}") from exc
 
     try:
@@ -310,9 +376,17 @@ def apply_uninstall(plan: UninstallPlan) -> UninstallReport:
 
 def _read_exports(directory: Path) -> _Exports:
     """Read export files and split them into public and owner-only exports."""
-    if not directory.exists():
+    try:
+        directory_symlink = directory.is_symlink()
+        directory_exists = directory.exists()
+        directory_is_dir = directory.is_dir() if not directory_symlink and directory_exists else False
+    except OSError as exc:
+        raise ShlibError(f"cannot inspect {directory}: {exc}") from exc
+    if directory_symlink:
+        raise ShlibError(f"{directory} is a symlink; refusing to read exports from it")
+    if not directory_exists:
         return _Exports((), (), (), ())
-    if not directory.is_dir():
+    if not directory_is_dir:
         raise ShlibError(f"{directory} is not a directory")
 
     public_names: list[str] = []
@@ -325,7 +399,13 @@ def _read_exports(directory: Path) -> _Exports:
         raise ShlibError(f"cannot list {directory}: {exc}") from exc
 
     for entry in entries:
-        if entry.name.startswith(".") or not entry.is_file():
+        if entry.name.startswith("."):
+            continue
+        try:
+            entry_is_file = entry.is_file()
+        except OSError as exc:
+            raise ShlibError(f"cannot inspect {entry}: {exc}") from exc
+        if not entry_is_file:
             continue
         if _EXPORT_NAME.fullmatch(entry.name) is None:
             raise ShlibError(f"invalid export name in {entry}: names must match [A-Za-z_][A-Za-z0-9_]*")
@@ -387,13 +467,18 @@ def _read_shlibs(directory: Path) -> tuple[tuple[Path, ...], list[bytes]]:
     for entry in entries:
         if len(entry.name) < 2 or not entry.name[:2].isdigit() or not entry.name[:2].isascii():
             continue
-        if not entry.is_file():
-            continue
         try:
-            text = entry.read_text(encoding="utf-8", errors="surrogateescape")
+            entry_is_file = entry.is_file()
+        except OSError as exc:
+            raise ShlibError(f"cannot inspect {entry}: {exc}") from exc
+        if not entry_is_file:
+            continue
+        if any(unicodedata.category(character).startswith("C") for character in entry.name):
+            raise ShlibError(f"{display_name(str(entry))} has control characters in its name; refusing to flatten it")
+        try:
+            data = entry.read_bytes()
         except OSError as exc:
             raise ShlibError(f"cannot read {entry}: {exc}") from exc
-        data = text.encode("utf-8", errors="surrogateescape")
         files.append(entry)
         chunks.append(f"# >>> shlibs/{entry.name}\n".encode())
         chunks.append(data)

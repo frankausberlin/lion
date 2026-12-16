@@ -138,18 +138,18 @@ def _layout() -> ShlibLayout:
     return ShlibLayout.from_option(None)
 
 
-def _directory_state(path: Path) -> str | None:
-    """Return ``missing`` or ``error`` for an unusable directory, else ``None``."""
+def _directory_state(path: Path) -> tuple[str | None, str | None]:
+    """Return ``(state, reason)`` for an unusable directory, else ``(None, None)``."""
     try:
         if path.is_symlink():
-            return "error"
+            return "error", "symlink"
         if not path.exists():
-            return "missing"
+            return "missing", None
         if not path.is_dir():
-            return "error"
+            return "error", "not-directory"
     except OSError:
-        return "error"
-    return None
+        return "error", "unreadable"
+    return None, None
 
 
 def _error_text(path: Path, error: Exception, home: Path) -> str:
@@ -157,12 +157,37 @@ def _error_text(path: Path, error: Exception, home: Path) -> str:
     return f"{display_path(path, home)}: {display_text(str(error), home)}"
 
 
-def _directory_error(path: Path, home: Path) -> str:
+def _directory_error(path: Path, reason: str | None, home: Path) -> str:
     """Return a value-free error message for an unusable directory."""
     display = display_path(path, home)
-    if path.is_symlink():
+    if reason == "symlink":
         return f"{display} is a symlink; lion does not follow it"
+    if reason == "unreadable":
+        return f"{display} cannot be inspected"
     return f"{display} is not a usable directory"
+
+
+def _target_state(layout: ShlibLayout, directory: Path) -> tuple[str | None, str | None]:
+    """Return the resource state and error after checking ``~/.shlib`` itself."""
+    root_state, root_reason = _directory_state(layout.root)
+    if root_state == "error":
+        return "error", _directory_error(layout.root, root_reason, layout.home)
+    if root_state == "missing":
+        return "missing", None
+    directory_state, reason = _directory_state(directory)
+    if directory_state == "error":
+        return "error", _directory_error(directory, reason, layout.home)
+    if directory_state == "missing":
+        return "missing", None
+    return None, None
+
+
+def _is_symlink(path: Path) -> bool:
+    """Return whether ``path`` is a symlink without raising on metadata errors."""
+    try:
+        return path.is_symlink()
+    except OSError:
+        return False
 
 
 def _file_mode(path: Path) -> int | None:
@@ -180,7 +205,7 @@ def _file_payload(path: Path, home: Path, *, exports: bool) -> FileEntryPayload:
         name=path.name,
         path=display_path(path, home),
         mode=f"{mode:04o}" if mode is not None else None,
-        symlink=path.is_symlink(),
+        symlink=_is_symlink(path),
     )
     if exports:
         payload["owner_only"] = mode is not None and mode & 0o077 == 0
@@ -202,10 +227,9 @@ def _file_resource(directory: Path, *, exports: bool) -> str:
     """Return the JSON resource for a shlib or export directory."""
     layout = _layout()
     home = layout.home
-    state = _directory_state(directory)
+    state, error = _target_state(layout, directory)
     if state is not None:
         empty: list[FileEntryPayload] = []
-        error = _directory_error(directory, home) if state == "error" else None
         return _json(_resource_payload(home, state, empty, error))
     try:
         entries = file_entries(directory)
@@ -220,10 +244,9 @@ def _dash_resource(filter_name: Literal["all", "locked", "unlocked"]) -> str:
     """Return the JSON resource for the dash register and its lock filter."""
     layout = _layout()
     home = layout.home
-    state = _directory_state(layout.dash)
+    state, error = _target_state(layout, layout.dash)
     if state is not None:
         empty: list[DashEntryPayload] = []
-        error = _directory_error(layout.dash, home) if state == "error" else None
         return _json(_resource_payload(home, state, empty, error))
     try:
         entries = list_entries(layout)

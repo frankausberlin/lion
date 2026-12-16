@@ -204,3 +204,33 @@ def test_fix_refuses_lock_replaced_by_symlink(installed: ShlibLayout, home: Path
     assert "regular file" in outcome.errors[0]
     assert lock.is_symlink()
     assert target.read_bytes() == b"keep"
+
+
+def test_plan_never_removes_locks_with_invalid_names(installed: ShlibLayout) -> None:
+    """An orphan lock with control characters in its name is not planned for removal."""
+    lock = installed.locks / "bad\nname.lock"
+    lock.write_bytes(b"x")
+
+    plan = plan_fixes(installed)
+
+    assert not any(action.kind == "remove_lock" for action in plan.actions)
+    assert lock.exists()
+
+
+def test_fix_leaves_dash_links_and_symlinked_directories_untouched(installed: ShlibLayout, home: Path) -> None:
+    """Broken dash links and symlinked subdirectories survive a fix run."""
+    broken = installed.dash / "broken"
+    broken.symlink_to(home / "missing")
+    outside = home / "outside-exports"
+    outside.mkdir()
+    (installed.exports / "KEEP").write_text("x\n", encoding="utf-8")
+    (installed.exports / "KEEP").unlink()
+    installed.exports.rmdir()
+    installed.exports.symlink_to(outside, target_is_directory=True)
+
+    outcome = execute_fixes(installed, plan_fixes(installed))
+
+    assert outcome.errors == ()
+    assert broken.is_symlink()
+    assert installed.exports.is_symlink()
+    assert outside.is_dir()

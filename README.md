@@ -45,9 +45,10 @@ contents, values, diffs or masked snippets.
 `just mcp-dev` is a development helper; `just check` does not require Node.js.
 It starts the installed project entrypoint, so relative imports inside the
 package keep working. The `mcp` subcommand runs the server without writing to
-stdout before startup. The smoke tests call the server through the in-memory
-`Client` from the SDK. See [docs/mcp.md](docs/mcp.md) for the URIs, payloads and
-limits.
+stdout before startup. The MCP tests in `tests/test_mcp.py` call the server
+through the in-memory `Client` from the SDK; the smoke tests in
+`tests/test_smoke.py` check the CLI and that `hello` does not start the server.
+See [docs/mcp.md](docs/mcp.md) for the URIs, payloads and limits.
 
 
 ## shlib

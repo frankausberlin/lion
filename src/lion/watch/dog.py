@@ -66,15 +66,21 @@ def disable(layout: ShlibLayout) -> bool:
     if not _require_shlibs(layout, missing_hint=None):
         return False
     path = watchdog_path(layout)
-    if path.is_symlink():
+    try:
+        path_symlink = path.is_symlink()
+        path_exists = path.exists()
+        path_is_dir = path.is_dir() if not path_symlink and path_exists else False
+    except OSError as exc:
+        raise WatchDogError(f"cannot inspect {path}: {exc}") from exc
+    if path_symlink:
         try:
             path.unlink()
         except OSError as exc:
             raise WatchDogError(f"cannot remove {path}: {exc}") from exc
         return True
-    if not path.exists():
+    if not path_exists:
         return False
-    if path.is_dir():
+    if path_is_dir:
         raise WatchDogError(f"watchdog path is a directory: {path}")
     try:
         path.unlink()
@@ -99,9 +105,15 @@ def status(layout: ShlibLayout) -> str:
     """
     if _require_shlibs(layout, missing_hint=None):
         path = watchdog_path(layout)
-        if path.is_dir() and not path.is_symlink():
+        try:
+            path_symlink = path.is_symlink()
+            path_is_dir = path.is_dir() if not path_symlink else False
+            path_is_file = path.is_file() if not path_symlink and not path_is_dir else False
+        except OSError as exc:
+            raise WatchDogError(f"cannot inspect {path}: {exc}") from exc
+        if path_is_dir and not path_symlink:
             raise WatchDogError(f"watchdog path is a directory: {path}")
-        if path.is_symlink() or path.is_file():
+        if path_symlink or path_is_file:
             return ON
     return OFF
 
@@ -122,12 +134,18 @@ def _require_shlibs(layout: ShlibLayout, *, missing_hint: str | None) -> bool:
         WatchDogError: If ``shlibs/`` is symlinked or not a directory.
     """
     shlibs = layout.shlibs
-    if shlibs.is_symlink():
+    try:
+        shlibs_symlink = shlibs.is_symlink()
+        shlibs_exists = shlibs.exists()
+        shlibs_is_dir = shlibs.is_dir() if not shlibs_symlink and shlibs_exists else False
+    except OSError as exc:
+        raise WatchDogError(f"cannot inspect {shlibs}: {exc}") from exc
+    if shlibs_symlink:
         raise WatchDogError(f"{shlibs} is a symlink; shlib does not support symlinked directories")
-    if not shlibs.exists():
+    if not shlibs_exists:
         if missing_hint is None:
             return False
         raise WatchDogError(f"{shlibs} does not exist; {missing_hint}")
-    if not shlibs.is_dir():
+    if not shlibs_is_dir:
         raise WatchDogError(f"{shlibs} is not a directory")
     return True

@@ -1,5 +1,6 @@
 """Smoke test for the lion application."""
 
+import subprocess
 import sys
 
 import pytest
@@ -35,3 +36,19 @@ def test_hello_does_not_start_server(monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.exit_code == 0
     assert "Hello, tester!" in result.output
     assert calls == []
+
+
+def test_hello_does_not_import_mcp_server() -> None:
+    """A fresh interpreter running ``lion hello`` never imports ``lion.server``."""
+    script = (
+        "import sys\n"
+        "from typer.testing import CliRunner\n"
+        "from lion.cli import app\n"
+        "result = CliRunner().invoke(app, ['hello'])\n"
+        "assert result.exit_code == 0\n"
+        "print('lion.server' in sys.modules)\n"
+    )
+
+    completed = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
+
+    assert completed.stdout.strip() == "False"

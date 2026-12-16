@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from lion.cli import app
@@ -150,3 +151,66 @@ def test_dash_lock_completion_without_dash_is_silent(home: Path) -> None:
 
     assert result.exit_code == 0
     assert "error" not in result.stderr
+
+
+def test_dash_list_escapes_control_characters(installed: ShlibLayout, home: Path) -> None:
+    """A control character in a dash name is escaped in list output."""
+    target = home / "target"
+    target.write_text("data\n", encoding="utf-8")
+    (installed.dash / "bad\x1bname").symlink_to(target)
+
+    result = runner.invoke(app, ["dash", "list", "--home", str(home)])
+
+    assert result.exit_code == 0
+    assert "\x1b" not in result.output
+    assert "bad\\x1bname" in result.output
+
+
+def test_dash_lock_completion_survives_unexpected_os_error(
+    installed: ShlibLayout, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An OSError during completion returns an empty list silently."""
+    import lion.dash.cli as dash_cli
+
+    def fail_lockable(layout: object) -> tuple[str, ...]:
+        _ = layout
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(dash_cli, "lockable_entry_names", fail_lockable)
+
+    result = runner.invoke(
+        app,
+        [],
+        env={
+            "_LION_COMPLETE": "complete_zsh",
+            "_TYPER_COMPLETE_ARGS": f"lion dash lock --home {home} conf",
+        },
+    )
+
+    assert result.exit_code == 0
+    assert "error" not in result.stderr
+    assert "denied" not in result.output
+
+
+def test_dash_lock_completion_survives_unknown_home(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unresolvable home yields an empty completion, not an error."""
+
+    def fail_expanduser(self: Path) -> Path:
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr(Path, "expanduser", fail_expanduser)
+
+    result = runner.invoke(
+        app,
+        [],
+        env={
+            "_LION_COMPLETE": "complete_zsh",
+            "_TYPER_COMPLETE_ARGS": "lion dash lock --home ~nosuchuser conf",
+        },
+    )
+
+    assert result.exit_code == 0
+    assert "error" not in result.stderr
+    assert "Traceback" not in result.output

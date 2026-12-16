@@ -402,3 +402,47 @@ def test_lockable_entry_names_only_regular_file_targets(installed: ShlibLayout, 
     (installed.dash / "plain").write_text("not a link\n", encoding="utf-8")
 
     assert lockable_entry_names(installed) == ("conf",)
+
+
+def test_lockable_entry_names_excludes_invalid_names(installed: ShlibLayout, home: Path) -> None:
+    """Control characters are not suggested by completion."""
+    target = home / "target"
+    target.write_bytes(b"data\n")
+    _link(installed, "ok", target)
+    _link(installed, "bad\nname", target)
+
+    assert lockable_entry_names(installed) == ("ok",)
+
+
+def test_list_entries_metadata_error_becomes_dash_error(
+    installed: ShlibLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A metadata error on dash/ becomes a DashError."""
+    original = Path.is_symlink
+
+    def fail_is_symlink(self: Path) -> bool:
+        if self == installed.dash:
+            raise PermissionError("denied")
+        return original(self)
+
+    monkeypatch.setattr(Path, "is_symlink", fail_is_symlink)
+
+    with pytest.raises(DashError, match="cannot inspect"):
+        list_entries(installed)
+
+
+def test_unlock_entry_lock_metadata_error_becomes_dash_error(
+    installed: ShlibLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A metadata error on locks/ becomes a DashError."""
+    original = Path.is_symlink
+
+    def fail_is_symlink(self: Path) -> bool:
+        if self == installed.locks:
+            raise PermissionError("denied")
+        return original(self)
+
+    monkeypatch.setattr(Path, "is_symlink", fail_is_symlink)
+
+    with pytest.raises(DashError, match="cannot inspect"):
+        unlock_entry(installed, "conf")

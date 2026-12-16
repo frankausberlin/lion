@@ -6,7 +6,7 @@ import difflib
 import stat
 from pathlib import Path
 
-from lion.output import display_path, short_hash
+from lion.output import display_name, display_path, short_hash
 from lion.shlib.files import exists, link_target
 from lion.shlib.layout import ShlibLayout
 from lion.watch.errors import WatchError
@@ -44,7 +44,9 @@ def collect_dash_findings(
     """
     dash = layout.dash
     locks = layout.locks
-    if not _ensure_directory(dash) or not _ensure_directory(locks):
+    dash_ok = _ensure_directory(dash)
+    locks_ok = _ensure_directory(locks)
+    if not (dash_ok and locks_ok):
         return ()
 
     try:
@@ -57,7 +59,11 @@ def collect_dash_findings(
         if child.name.startswith("."):
             continue
         lock = layout.lock_for(child.name)
-        if not exists(lock):
+        try:
+            lock_exists = exists(lock)
+        except OSError as exc:
+            raise WatchError(f"cannot inspect {lock}: {exc}") from exc
+        if not lock_exists:
             continue
         finding = _check_entry(layout, child.name, child, lock, render_diffs=render_diffs, max_bytes=max_bytes)
         if finding is not None:
@@ -67,11 +73,17 @@ def collect_dash_findings(
 
 def _ensure_directory(path: Path) -> bool:
     """Return whether a real directory exists, raising for a broken setup."""
-    if path.is_symlink():
+    try:
+        path_symlink = path.is_symlink()
+        path_exists = path.exists()
+        path_is_dir = path.is_dir() if not path_symlink and path_exists else False
+    except OSError as exc:
+        raise WatchError(f"cannot inspect {path}: {exc}") from exc
+    if path_symlink:
         raise WatchError(f"{path} is a symlink; lion watch does not follow it")
-    if not path.exists():
+    if not path_exists:
         return False
-    if not path.is_dir():
+    if not path_is_dir:
         raise WatchError(f"{path} is not a directory")
     return True
 
@@ -87,17 +99,26 @@ def _check_entry(
 ) -> WatchFinding | None:
     """Return the finding for one locked dash entry, if any."""
     home = layout.home
-    if lock.is_symlink() or not lock.is_file():
+    shown = display_name(name)
+    try:
+        lock_bad = lock.is_symlink() or not lock.is_file()
+    except OSError as exc:
+        return _read_error(name, f"cannot inspect lock {_show(lock, home)}: {exc}")
+    if lock_bad:
         return WatchFinding(
             source=SOURCE,
             name=name,
             kind="lock_error",
-            lines=(f"dash: {name}: lock is not a regular file: {display_path(lock, home)}",),
+            lines=(f"dash: {shown}: lock is not a regular file: {display_path(lock, home)}",),
             is_error=True,
         )
 
-    if not entry.is_symlink():
-        return WatchFinding(source=SOURCE, name=name, kind="not_symlink", lines=(f"dash: {name}: not a symlink",))
+    try:
+        entry_symlink = entry.is_symlink()
+    except OSError as exc:
+        return _read_error(name, f"cannot inspect {_show(entry, home)}: {exc}")
+    if not entry_symlink:
+        return WatchFinding(source=SOURCE, name=name, kind="not_symlink", lines=(f"dash: {shown}: not a symlink",))
 
     target = _link_target(entry)
     if target is None:
@@ -109,7 +130,7 @@ def _check_entry(
             source=SOURCE,
             name=name,
             kind="broken",
-            lines=(f"dash: {name}: broken link: {_show(target, home)}",),
+            lines=(f"dash: {shown}: broken link: {_show(target, home)}",),
         )
     except OSError as exc:
         return _read_error(name, f"cannot inspect {_show(target, home)}: {exc}")
@@ -119,7 +140,7 @@ def _check_entry(
             source=SOURCE,
             name=name,
             kind="not_regular",
-            lines=(f"dash: {name}: target is not a regular file: {_show(target, home)}",),
+            lines=(f"dash: {shown}: target is not a regular file: {_show(target, home)}",),
         )
 
     try:
@@ -131,7 +152,7 @@ def _check_entry(
             source=SOURCE,
             name=name,
             kind="too_large",
-            lines=(f"dash: {name}: content exceeds {max_bytes} bytes",),
+            lines=(f"dash: {shown}: content exceeds {max_bytes} bytes",),
         )
 
     try:
@@ -145,7 +166,7 @@ def _check_entry(
             source=SOURCE,
             name=name,
             kind="missing",
-            lines=(f"dash: {name}: target is missing: {_show(target, home)}",),
+            lines=(f"dash: {shown}: target is missing: {_show(target, home)}",),
         )
     except OSError as exc:
         return _read_error(name, f"cannot read target {_show(target, home)}: {exc}")
@@ -162,13 +183,13 @@ def _check_entry(
             name=name,
             kind="binary_changed",
             lines=(
-                f"dash: {name}: binary content differs "
+                f"dash: {shown}: binary content differs "
                 f"(sha256 lock={short_hash(lock_data)} target={short_hash(target_data)})",
             ),
         )
 
     if not render_diffs:
-        return WatchFinding(source=SOURCE, name=name, kind="changed", lines=(f"dash: {name}: changed",))
+        return WatchFinding(source=SOURCE, name=name, kind="changed", lines=(f"dash: {shown}: changed",))
 
     diff = difflib.unified_diff(
         lock_text.splitlines(keepends=True),
@@ -176,7 +197,7 @@ def _check_entry(
         fromfile=f"lock: {display_path(lock, home)}",
         tofile=f"target: {display_path(entry.resolve(), home)}",
     )
-    lines = [f"dash: {name}: changed"]
+    lines = [f"dash: {shown}: changed"]
     lines.extend(_without_newline(line) for line in diff)
     return WatchFinding(source=SOURCE, name=name, kind="changed", lines=tuple(lines))
 
@@ -187,7 +208,7 @@ def _read_error(name: str, reason: str) -> WatchFinding:
         source=SOURCE,
         name=name,
         kind="read_error",
-        lines=(f"dash: {name}: cannot read lock/target: {reason}",),
+        lines=(f"dash: {display_name(name)}: cannot read lock/target: {reason}",),
         is_error=True,
     )
 

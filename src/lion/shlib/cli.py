@@ -89,9 +89,9 @@ def uninstall_command(
 
     for warning in plan.warnings:
         typer.echo(f"warning: {display_text(warning, layout.home)}")
-    _print_secret_notice(plan, dry_run=dry_run)
 
     if dry_run:
+        _print_secret_notice(plan, dry_run=True)
         _print_uninstall_plan(plan)
         typer.echo("Dry run: no changes made.")
         return
@@ -100,6 +100,7 @@ def uninstall_command(
         report = apply_uninstall(plan)
     except ShlibError as exc:
         fail(exc, layout.home, exit_code=1)
+    _print_secret_notice(plan, dry_run=False)
     _print_uninstall_report(report, layout)
     typer.echo("The former configuration was flattened, not restored.")
     typer.echo("Start a new shell or run: source ~/.zshrc")

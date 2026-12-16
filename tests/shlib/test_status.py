@@ -387,7 +387,8 @@ def test_status_lock_symlink_is_inconsistent(home: Path, layout: ShlibLayout) ->
 
     assert report.installation == INCONSISTENT
     assert report.exit_code == 2
-    assert any("symlink" in issue for issue in report.issues)
+    assert any("is a symlink" in issue for issue in report.issues)
+    assert report.zshrc == "inconsistent"
 
 
 def test_status_lock_directory_is_inconsistent(home: Path, layout: ShlibLayout) -> None:
@@ -698,3 +699,41 @@ def test_status_marks_owner_only_by_mode(home: Path, layout: ShlibLayout) -> Non
     assert report.exports == 3
     assert report.owner_only_exports == 1
     assert stat.S_IMODE((layout.exports / "SECRET").stat().st_mode) == 0o400
+
+
+def test_status_uninspectable_lock_is_an_issue(
+    home: Path, layout: ShlibLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A metadata error while checking the lock becomes an issue, not a traceback."""
+    _install(layout)
+    original = Path.is_file
+
+    def fail_is_file(self: Path) -> bool:
+        if self == layout.lock_file:
+            raise PermissionError("denied")
+        return original(self)
+
+    monkeypatch.setattr(Path, "is_file", fail_is_file)
+
+    report = collect_status(layout)
+
+    assert report.exit_code == 2
+    assert any("cannot inspect" in issue for issue in report.issues)
+
+
+def test_status_symlinked_locks_directory_is_inconsistent(home: Path, layout: ShlibLayout) -> None:
+    """A symlinked locks directory is reported as a symlink issue."""
+    _install(layout)
+    outside = home / "outside-locks"
+    outside.mkdir()
+    for child in layout.locks.iterdir():
+        child.unlink()
+    layout.locks.rmdir()
+    layout.locks.symlink_to(outside, target_is_directory=True)
+
+    report = collect_status(layout)
+
+    assert report.installation == INCONSISTENT
+    assert report.exit_code == 2
+    assert any("symlink" in issue for issue in report.issues)
+    assert report.zshrc == "inconsistent"

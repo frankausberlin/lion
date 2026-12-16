@@ -633,3 +633,132 @@ def test_uninstall_accepts_missing_exports_directory(home: Path, layout: ShlibLa
     assert plan.secret_names == ()
     assert plan.secrets_content is None
     assert b"# >>> exports\n" in plan.content
+
+
+@pytest.mark.parametrize("name", ["shlibs", "exports", "locks"])
+def test_uninstall_rejects_symlinked_subdirectory(home: Path, layout: ShlibLayout, name: str) -> None:
+    """Symlinked tree directories abort even with --force."""
+    _install(layout)
+    directory = getattr(layout, name)
+    if directory.is_dir():
+        for child in directory.iterdir():
+            child.unlink()
+        directory.rmdir()
+    outside = home / f"outside-{name}"
+    outside.mkdir()
+    directory.symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(ShlibError, match="symlink"):
+        plan_uninstall(layout, force=True)
+
+
+def test_uninstall_rejects_dangling_exports_symlink(home: Path, layout: ShlibLayout) -> None:
+    """A dangling exports symlink is not treated as an empty directory."""
+    _install(layout)
+    for child in layout.exports.iterdir():
+        child.unlink()
+    layout.exports.rmdir()
+    layout.exports.symlink_to(home / "missing-exports")
+
+    with pytest.raises(ShlibError, match="symlink"):
+        plan_uninstall(layout)
+
+
+@pytest.mark.parametrize("kind", ["symlink", "directory"])
+def test_uninstall_rejects_unusable_lock_file_even_with_force(home: Path, layout: ShlibLayout, kind: str) -> None:
+    """A symlink or directory at the lock path is refused despite --force."""
+    _install(layout)
+    layout.lock_file.unlink()
+    if kind == "symlink":
+        target = home / "real-lock"
+        target.write_text("lock\n", encoding="utf-8")
+        layout.lock_file.symlink_to(target)
+    else:
+        layout.lock_file.mkdir()
+
+    with pytest.raises(ShlibError, match=r"symlink|not a regular file"):
+        plan_uninstall(layout, force=True)
+
+
+def test_uninstall_rejects_existing_secrets_file(home: Path, layout: ShlibLayout) -> None:
+    """An existing ~/.shlib/secrets.sh is refused and never overwritten."""
+    _install(layout)
+    _write_export(layout, "SECRET", "hidden\n", mode=0o600)
+    existing = layout.root / "secrets.sh"
+    existing.write_text("keep me\n", encoding="utf-8")
+
+    with pytest.raises(ShlibError, match="already exists"):
+        plan_uninstall(layout)
+
+    assert existing.read_text(encoding="utf-8") == "keep me\n"
+
+
+def test_uninstall_removes_new_secrets_file_when_zshrc_write_fails(
+    home: Path, layout: ShlibLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed .zshrc write rolls back the newly written secrets.sh."""
+    import lion.shlib.uninstall as uninstall_module
+
+    _install(layout)
+    _write_export(layout, "SECRET", "hidden\n", mode=0o600)
+    zshrc_bytes = (home / ".zshrc").read_bytes()
+    plan = plan_uninstall(layout)
+    original_write = uninstall_module.atomic_write
+
+    def fail_zshrc(path: Path, data: bytes, mode: int) -> None:
+        if path == layout.zshrc:
+            raise OSError("write failed")
+        original_write(path, data, mode)
+
+    monkeypatch.setattr(uninstall_module, "atomic_write", fail_zshrc)
+
+    with pytest.raises(ShlibError, match="left unchanged"):
+        apply_uninstall(plan)
+
+    assert not (layout.root / "secrets.sh").exists()
+    assert (home / ".zshrc").read_bytes() == zshrc_bytes
+    assert layout.root.is_dir()
+
+
+def test_flatten_preserves_crlf_and_carriage_return_bytes(home: Path, layout: ShlibLayout) -> None:
+    """CRLF and bare CR bytes in shlib files survive flattening unchanged."""
+    _install(layout)
+    raw = b"export ONE=1\r\nexport TWO=2\r"
+    (layout.shlibs / "01-crlf.sh").write_bytes(raw)
+
+    content = plan_uninstall(layout).content
+
+    assert raw in content
+
+
+def test_uninstall_rejects_control_characters_in_shlib_name(home: Path, layout: ShlibLayout) -> None:
+    """A newline in a sourced shlib file name cannot break the .zshrc framing."""
+    _install(layout)
+    bad = layout.shlibs / "01-bad\nname.sh"
+    bad.write_bytes(b"export BAD=1\n")
+
+    with pytest.raises(ShlibError, match="control characters"):
+        plan_uninstall(layout)
+
+
+def test_uninstall_cli_failure_with_secrets_prints_no_success_notice(
+    home: Path, layout: ShlibLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The secret notice appears only after a successful apply."""
+    import lion.shlib.cli as shlib_cli
+
+    _install(layout)
+    _write_export(layout, "SECRET", "hidden\n", mode=0o600)
+
+    def fail_apply(plan: object) -> object:
+        _ = plan
+        raise ShlibError("boom")
+
+    monkeypatch.setattr(shlib_cli, "apply_uninstall", fail_apply)
+
+    result = runner.invoke(app, ["shlib", "uninstall", "--home", str(home)])
+
+    assert result.exit_code == 1
+    assert "error: boom" in result.stderr
+    assert "They are stored in" not in result.output
+    assert "were not flattened" not in result.output

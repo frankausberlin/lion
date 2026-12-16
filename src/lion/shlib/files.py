@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import tempfile
 from pathlib import Path
@@ -34,8 +35,8 @@ def link_target(path: Path) -> Path:
     """
     raw = path.readlink()
     if raw.is_absolute():
-        return raw
-    return path.parent / raw
+        return Path(os.path.normpath(raw))
+    return Path(os.path.normpath(path.parent / raw))
 
 
 def file_entries(directory: Path) -> tuple[Path, ...]:
@@ -95,5 +96,6 @@ def atomic_write(path: Path, data: bytes, mode: int) -> None:
         os.chmod(temporary, mode)
         os.replace(temporary, path)
     except BaseException:
-        temporary.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            temporary.unlink(missing_ok=True)
         raise

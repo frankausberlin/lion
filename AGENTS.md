@@ -166,8 +166,8 @@ ersatzlos gelöscht; die Git-Historie ist das Archiv.
 - **Handhabung**: HMAC-SHA256 mit dem 32-Byte-Key aus
   `~/.shlib/.redaction-key` (Modus `0600`, exklusiv erzeugt); kein
   SHA-256-Fallback. Fehlt der Key, nur `[REDACTED:<kind>]` ohne Fingerprint.
-  Symlink, Verzeichnis, falsche Größe oder Lesefehler sind Fehler und werden
-  nie automatisch ersetzt.
+  Symlink, Verzeichnis, falsche Größe, falscher Modus oder Lesefehler sind
+  Fehler und werden nie automatisch ersetzt.
 
 ### MCP liefert nur Metadaten
 
@@ -189,11 +189,6 @@ ersatzlos gelöscht; die Git-Historie ist das Archiv.
 - **Situation**: `~/.shlib/secret-prefixes.txt` erweitert und deaktiviert Erkennungsregeln, wird aber nicht gesourct und wandert bei `uninstall` ins Backup.
 - **Handhabung**: Nur über `load_prefixes` lesen und nie schreiben; Format `prefix [kind] [min_tail] [max_tail]`, `!prefix` deaktiviert; fehlende Datei heißt Defaults. Keine Werte in Meldungen.
 
-## Herkunft
-
-- lupysta_version: `0.15.0`
-- contract_version: `4`
-
 ### dash-Vervollständigung bleibt still und nennt nur Namen
 
 - **Situation**: `lion dash lock <TAB>` liest das Dash-Register, und Fehler
@@ -202,3 +197,8 @@ ersatzlos gelöscht; die Git-Historie ist das Archiv.
 - **Handhabung**: Nur Namen lockbarer Einträge (`kind == file`) liefern;
   fehlendes, symlinktes oder unlesbares `dash/` und unbekanntes Home still als
   leere Liste behandeln; nie Inhalte, Ziele oder Fehlermeldungen ausgeben.
+
+## Herkunft
+
+- lupysta_version: `0.15.0`
+- contract_version: `4`

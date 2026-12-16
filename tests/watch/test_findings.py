@@ -328,3 +328,65 @@ def test_render_diffs_false_emits_only_summary(installed: ShlibLayout, home: Pat
     assert findings[0].kind == "changed"
     assert findings[0].lines == ("dash: conf: changed",)
     assert "world" not in "".join(findings[0].lines)
+
+
+def test_missing_dash_with_symlinked_locks_is_error(installed: ShlibLayout, home: Path) -> None:
+    """A broken locks directory is still checked when dash/ is missing."""
+    outside = home / "outside"
+    outside.mkdir()
+    shutil.rmtree(installed.dash)
+    shutil.rmtree(installed.locks)
+    installed.locks.symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(WatchError, match="symlink"):
+        collect_dash_findings(installed)
+
+
+def test_uninspectable_directory_metadata_is_error(installed: ShlibLayout, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A metadata error while checking dash/ or locks/ becomes a WatchError."""
+    original = Path.is_symlink
+
+    def fail_is_symlink(self: Path) -> bool:
+        if self == installed.locks:
+            raise PermissionError("denied")
+        return original(self)
+
+    monkeypatch.setattr(Path, "is_symlink", fail_is_symlink)
+
+    with pytest.raises(WatchError, match="cannot inspect"):
+        collect_dash_findings(installed)
+
+
+def test_uninspectable_lock_metadata_is_error(
+    installed: ShlibLayout, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A metadata error while checking a lock path becomes a WatchError."""
+    target = home / "target"
+    target.write_text("x\n", encoding="utf-8")
+    (installed.dash / "conf").symlink_to(target)
+    lock = installed.lock_for("conf")
+    original = Path.exists
+
+    def fail_exists(self: Path) -> bool:
+        if self == lock:
+            raise PermissionError("denied")
+        return original(self)
+
+    monkeypatch.setattr(Path, "exists", fail_exists)
+
+    with pytest.raises(WatchError, match="cannot inspect"):
+        collect_dash_findings(installed)
+
+
+def test_control_characters_in_names_are_escaped(installed: ShlibLayout, home: Path) -> None:
+    """A newline in a dash entry name does not break the output line."""
+    target = home / "target"
+    target.write_bytes(b"new\n")
+    name = "bad\nname"
+    (installed.dash / name).symlink_to(target)
+    installed.lock_for(name).write_bytes(b"old\n")
+
+    findings = collect_dash_findings(installed)
+
+    assert findings[0].name == name
+    assert findings[0].lines[0] == "dash: bad\\nname: changed"

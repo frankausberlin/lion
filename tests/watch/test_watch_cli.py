@@ -217,3 +217,22 @@ def test_symlinked_shlibs_is_refused(installed: ShlibLayout, home: Path) -> None
         disable(installed)
     with pytest.raises(WatchDogError, match="symlink"):
         status(installed)
+
+
+def test_watch_dog_metadata_error_is_watchdog_error(installed: ShlibLayout, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A metadata error becomes a WatchDogError instead of a traceback."""
+    original = Path.is_symlink
+
+    def fail_is_symlink(self: Path) -> bool:
+        if self == installed.shlibs:
+            raise PermissionError("denied")
+        return original(self)
+
+    monkeypatch.setattr(Path, "is_symlink", fail_is_symlink)
+
+    with pytest.raises(WatchDogError, match="cannot inspect"):
+        status(installed)
+    with pytest.raises(WatchDogError, match="cannot inspect"):
+        disable(installed)
+    with pytest.raises(WatchDogError, match="cannot inspect"):
+        enable(installed)

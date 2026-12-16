@@ -185,6 +185,31 @@ def test_it_rejects_directory_target(home: Path, layout: ShlibLayout) -> None:
         plan_it(layout)
 
 
+def test_it_rejects_symlink_target_even_without_tail(home: Path, layout: ShlibLayout) -> None:
+    """An unusable target aborts even when there is nothing to capture."""
+    _install(layout)
+    outside = home / "outside.sh"
+    outside.write_text("export OUTSIDE=1\n", encoding="utf-8")
+    _target(layout).symlink_to(outside)
+
+    with pytest.raises(ShlibError, match="symlink"):
+        plan_it(layout)
+
+
+def test_it_rejects_symlinked_locks_directory(home: Path, layout: ShlibLayout) -> None:
+    """A symlinked locks directory is refused as a reference source."""
+    _install(layout)
+    outside = home / "outside-locks"
+    outside.mkdir()
+    for child in layout.locks.iterdir():
+        child.unlink()
+    layout.locks.rmdir()
+    layout.locks.symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(ShlibError, match="symlink"):
+        plan_it(layout)
+
+
 def test_it_rejects_changed_managed_block(home: Path, layout: ShlibLayout) -> None:
     """Content before or inside the managed block is not moved."""
     _install(layout)

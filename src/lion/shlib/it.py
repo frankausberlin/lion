@@ -139,10 +139,22 @@ def plan_it(layout: ShlibLayout) -> ItPlan:
         raise ShlibError(f"the appended content in {zshrc} contains a NUL byte, which shlib cannot capture")
 
     warnings = list(reference.warnings)
+    target = shlibs / UNSORTED_NAME
+    try:
+        target_symlink = target.is_symlink()
+        target_exists = target.exists()
+        target_is_file = target.is_file() if not target_symlink and target_exists else False
+    except OSError as exc:
+        raise ShlibError(f"cannot inspect {target}: {exc}") from exc
+    if target_symlink:
+        raise ShlibError(f"{target} is a symlink; refusing to write the captured content")
+    if target_exists and not target_is_file:
+        raise ShlibError(f"{target} is not a regular file")
+
     if not tail:
         return ItPlan(
             layout=layout,
-            target=shlibs / UNSORTED_NAME,
+            target=target,
             content=b"",
             mode=0o600,
             zshrc_content=reference.data,
@@ -160,13 +172,8 @@ def plan_it(layout: ShlibLayout) -> ItPlan:
     digest = hashlib.sha256(tail).hexdigest()
     line_start = reference.data.count(b"\n") + 1
     line_end = line_start + line_count(tail) - 1
-    target = shlibs / UNSORTED_NAME
 
-    if target.is_symlink():
-        raise ShlibError(f"{target} is a symlink; refusing to write the captured content")
-    if target.exists():
-        if not target.is_file():
-            raise ShlibError(f"{target} is not a regular file")
+    if target_exists:
         try:
             existing = target.read_bytes()
             mode = stat.S_IMODE(target.stat().st_mode)

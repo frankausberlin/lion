@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import stat
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from lion.shlib.files import exists, file_entries, line_count, link_target
+from lion.shlib.files import atomic_write, exists, file_entries, line_count, link_target
 
 
 def test_exists_includes_regular_files_and_dangling_symlinks(tmp_path: Path) -> None:
@@ -38,6 +39,16 @@ def test_link_target_resolves_relative_against_parent(tmp_path: Path) -> None:
     target.write_text("content\n", encoding="utf-8")
     link = tmp_path / "link"
     link.symlink_to("target.txt")
+
+    assert link_target(link) == tmp_path / "target.txt"
+
+
+def test_link_target_normalizes_relative_segments(tmp_path: Path) -> None:
+    """Relative ``..`` segments are resolved lexically for display."""
+    nested = tmp_path / "a" / "b"
+    nested.mkdir(parents=True)
+    link = nested / "link"
+    link.symlink_to("../../target.txt")
 
     assert link_target(link) == tmp_path / "target.txt"
 
@@ -107,3 +118,61 @@ def test_file_entries_propagates_listing_errors(tmp_path: Path, monkeypatch: pyt
 def test_line_count_matches_newline_semantics(data: bytes, expected: int) -> None:
     """The count includes a final line without a trailing newline."""
     assert line_count(data) == expected
+
+
+def test_atomic_write_creates_file_with_mode(tmp_path: Path) -> None:
+    """The target contains the exact bytes and the requested mode."""
+    target = tmp_path / "value"
+
+    atomic_write(target, b"payload\n", 0o600)
+
+    assert target.read_bytes() == b"payload\n"
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    assert list(tmp_path.glob(".*.tmp")) == []
+
+
+def test_atomic_write_replaces_existing_file(tmp_path: Path) -> None:
+    """An existing target is replaced atomically."""
+    target = tmp_path / "value"
+    target.write_bytes(b"old")
+
+    atomic_write(target, b"new", 0o644)
+
+    assert target.read_bytes() == b"new"
+
+
+def test_atomic_write_keeps_target_on_replace_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed replacement removes the temporary file and leaves the target."""
+    target = tmp_path / "value"
+    target.write_bytes(b"old")
+
+    def fail_replace(source: object, destination: object) -> None:
+        raise OSError("replace failed")
+
+    monkeypatch.setattr("lion.shlib.files.os.replace", fail_replace)
+
+    with pytest.raises(OSError, match="replace failed"):
+        atomic_write(target, b"new", 0o644)
+
+    assert target.read_bytes() == b"old"
+    assert list(tmp_path.glob(".*.tmp")) == []
+
+
+def test_atomic_write_cleanup_error_does_not_mask_original(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failing cleanup unlink keeps the original replacement error."""
+    target = tmp_path / "value"
+    original_unlink = Path.unlink
+
+    def fail_replace(source: object, destination: object) -> None:
+        raise OSError("replace failed")
+
+    def fail_unlink(self: Path, *, missing_ok: bool = False) -> None:
+        if self.parent == tmp_path:
+            raise OSError("unlink failed")
+        original_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr("lion.shlib.files.os.replace", fail_replace)
+    monkeypatch.setattr(Path, "unlink", fail_unlink)
+
+    with pytest.raises(OSError, match="replace failed"):
+        atomic_write(target, b"new", 0o644)

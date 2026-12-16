@@ -21,8 +21,8 @@ these links. It only reads them, stores lock copies and reports drift.
 Dash entries are direct, non-hidden children of `dash/`. There are no
 categories and no recursion. `install` creates `dash/` with mode `0700`; an
 existing tree without it is not migrated automatically. `lion doctor --fix`
-creates a missing `dash/` and reports pre-existing locks as orphaned on a later
-explicit run.
+creates a missing `dash/`; pre-existing locks already appear as orphaned in the
+post-fix report, while their removal stays deferred to a later explicit run.
 
 ## `lion dash list`
 
@@ -180,7 +180,7 @@ runs without a dash directory and stays silent.
 - Locks are content copies with mode `0600`; the lock directory is `0700`.
   They can contain secrets.
 - `lion watch` prints file contents to the terminal, including secrets. Output
-  masking is not part of this change.
+  masking is not implemented yet; see the [roadmap](roadmap.md).
 - Locks carry no target metadata. Retargeting a link to a different file with
   identical content stays invisible.
 - Directory targets are not watched recursively; there are no directory locks.

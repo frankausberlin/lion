@@ -106,13 +106,20 @@ def collect_status(layout: ShlibLayout) -> StatusReport:
 def _installation(layout: ShlibLayout, issues: list[str]) -> str:
     """Return the installation state and record issues."""
     root = layout.root
-    if root.is_symlink():
+    try:
+        root_symlink = root.is_symlink()
+        root_exists = root.exists()
+        root_is_dir = root.is_dir() if not root_symlink and root_exists else False
+    except OSError as exc:
+        issues.append(f"cannot inspect {root}: {exc}")
+        return INCONSISTENT
+    if root_symlink:
         issues.append(f"{root} is a symlink; shlib does not support symlinked roots")
         return INCONSISTENT
-    if root.exists() and not root.is_dir():
+    if root_exists and not root_is_dir:
         issues.append(f"{root} is not a directory")
         return INCONSISTENT
-    if not root.exists():
+    if not root_exists:
         if _has_bootstrap_marker(layout, issues):
             issues.append(f"{root} is missing but {layout.zshrc} contains the shlib bootstrap")
             return INCONSISTENT
@@ -120,22 +127,50 @@ def _installation(layout: ShlibLayout, issues: list[str]) -> str:
 
     inconsistent = False
     shlibs = layout.shlibs
-    if shlibs.is_symlink() or not shlibs.is_dir():
-        issues.append(f"{shlibs} is missing or not a real directory")
+    try:
+        shlibs_bad = shlibs.is_symlink() or not shlibs.is_dir()
+    except OSError as exc:
+        issues.append(f"cannot inspect {shlibs}: {exc}")
+        shlibs_bad = True
+    if shlibs_bad:
+        if not any(str(shlibs) in issue for issue in issues):
+            issues.append(f"{shlibs} is missing or not a real directory")
         inconsistent = True
 
     lock_file = layout.lock_file
-    if lock_file.is_symlink() or not lock_file.is_file():
-        issues.append(f"{lock_file} is missing or not a regular file")
+    try:
+        lock_symlink = lock_file.is_symlink()
+        lock_exists = lock_file.exists()
+        lock_is_file = lock_file.is_file() if not lock_symlink and lock_exists else False
+    except OSError as exc:
+        issues.append(f"cannot inspect {lock_file}: {exc}")
         inconsistent = True
+    else:
+        if lock_symlink:
+            issues.append(f"{lock_file} is a symlink; shlib does not support symlinked lock files")
+            inconsistent = True
+        elif not lock_exists:
+            issues.append(f"{lock_file} is missing")
+            inconsistent = True
+        elif not lock_is_file:
+            issues.append(f"{lock_file} is not a regular file")
+            inconsistent = True
 
     zshrc = layout.zshrc
-    if not zshrc.exists():
-        issues.append(f"{zshrc} does not exist")
+    try:
+        zshrc_symlink = zshrc.is_symlink()
+        zshrc_exists = zshrc.exists()
+        zshrc_is_file = zshrc.is_file() if not zshrc_symlink and zshrc_exists else False
+    except OSError as exc:
+        issues.append(f"cannot inspect {zshrc}: {exc}")
         inconsistent = True
-    elif zshrc.is_symlink() or not zshrc.is_file():
-        issues.append(f"{zshrc} is not a regular file")
-        inconsistent = True
+    else:
+        if not zshrc_exists:
+            issues.append(f"{zshrc} does not exist")
+            inconsistent = True
+        elif zshrc_symlink or not zshrc_is_file:
+            issues.append(f"{zshrc} is not a regular file")
+            inconsistent = True
 
     return INCONSISTENT if inconsistent else INSTALLED
 
@@ -143,7 +178,11 @@ def _installation(layout: ShlibLayout, issues: list[str]) -> str:
 def _has_bootstrap_marker(layout: ShlibLayout, issues: list[str]) -> bool:
     """Return whether ``.zshrc`` contains the bootstrap marker without raising."""
     zshrc = layout.zshrc
-    if zshrc.is_symlink() or not zshrc.is_file():
+    try:
+        if zshrc.is_symlink() or not zshrc.is_file():
+            return False
+    except OSError as exc:
+        issues.append(f"cannot inspect {zshrc}: {exc}")
         return False
     try:
         return BOOTSTRAP_BEGIN.encode() in zshrc.read_bytes()
@@ -155,12 +194,19 @@ def _has_bootstrap_marker(layout: ShlibLayout, issues: list[str]) -> bool:
 def _zshrc_state(layout: ShlibLayout, installation: str, issues: list[str]) -> tuple[str, str | None]:
     """Return the ``.zshrc`` state and drift reason."""
     zshrc = layout.zshrc
-    if zshrc.is_symlink():
+    try:
+        zshrc_symlink = zshrc.is_symlink()
+        zshrc_exists = zshrc.exists()
+        zshrc_is_file = zshrc.is_file() if not zshrc_symlink and zshrc_exists else False
+    except OSError as exc:
+        issues.append(f"cannot inspect {zshrc}: {exc}")
+        return "inconsistent", None
+    if zshrc_symlink:
         issues.append(f"{zshrc} is a symlink; shlib does not read symlinked configuration files")
         return "inconsistent", None
-    if not zshrc.exists():
+    if not zshrc_exists:
         return "missing", None
-    if not zshrc.is_file():
+    if not zshrc_is_file:
         issues.append(f"{zshrc} is not a regular file")
         return "inconsistent", None
     try:
@@ -178,7 +224,12 @@ def _zshrc_state(layout: ShlibLayout, installation: str, issues: list[str]) -> t
         if installation == INSTALLED:
             issues.append(str(exc))
             return "drift", "other changes"
-        return "ok", None
+        message = str(exc)
+        if f"{layout.lock_file} is missing" in message:
+            return "ok", None
+        if message not in issues:
+            issues.append(message)
+        return "inconsistent", None
 
     try:
         tail = split_tail(current, reference.data)
@@ -197,12 +248,19 @@ def _zshrc_state(layout: ShlibLayout, installation: str, issues: list[str]) -> t
 def _count_exports(layout: ShlibLayout, issues: list[str]) -> tuple[int, int]:
     """Count export files and owner-only files by metadata only."""
     directory = layout.exports
-    if directory.is_symlink():
+    try:
+        directory_symlink = directory.is_symlink()
+        directory_exists = directory.exists()
+        directory_is_dir = directory.is_dir() if not directory_symlink and directory_exists else False
+    except OSError as exc:
+        issues.append(f"cannot inspect {directory}: {exc}")
+        return 0, 0
+    if directory_symlink:
         issues.append(f"{directory} is a symlink; shlib does not support symlinked export directories")
         return 0, 0
-    if not directory.exists():
+    if not directory_exists:
         return 0, 0
-    if not directory.is_dir():
+    if not directory_is_dir:
         issues.append(f"{directory} is not a directory")
         return 0, 0
     try:
@@ -232,7 +290,11 @@ def _count_exports(layout: ShlibLayout, issues: list[str]) -> tuple[int, int]:
 def _count_shlibs(layout: ShlibLayout, issues: list[str]) -> int:
     """Count the regular files the bootstrap sources."""
     directory = layout.shlibs
-    if directory.is_symlink() or not directory.is_dir():
+    try:
+        if directory.is_symlink() or not directory.is_dir():
+            return 0
+    except OSError as exc:
+        issues.append(f"cannot inspect {directory}: {exc}")
         return 0
     try:
         entries = list(directory.iterdir())
@@ -287,4 +349,13 @@ def _count_backups(layout: ShlibLayout, issues: list[str]) -> int:
     except OSError as exc:
         issues.append(f"cannot list {layout.home}: {exc}")
         return 0
-    return sum(1 for entry in entries if entry.name.startswith(".shlib.uninstalled-") and entry.is_dir())
+    count = 0
+    for entry in entries:
+        if not entry.name.startswith(".shlib.uninstalled-"):
+            continue
+        try:
+            if entry.is_dir():
+                count += 1
+        except OSError as exc:
+            issues.append(f"cannot inspect {entry}: {exc}")
+    return count

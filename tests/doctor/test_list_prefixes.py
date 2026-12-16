@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from lion.cli import app
@@ -59,3 +60,18 @@ def test_list_prefixes_does_not_create_shlib(tmp_path: Path) -> None:
 
     assert result.exit_code == 0
     assert not (tmp_path / ".shlib").exists()
+
+
+def test_list_prefixes_reports_unresolvable_home(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed home expansion exits with an error instead of a traceback."""
+
+    def fail_expanduser(self: Path) -> Path:
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr(Path, "expanduser", fail_expanduser)
+
+    result = runner.invoke(app, ["list-prefixes", "--home", "~nosuchuser"])
+
+    assert result.exit_code == 2
+    assert "error:" in result.stderr
+    assert "Traceback" not in result.output

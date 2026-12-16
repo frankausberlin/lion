@@ -5,6 +5,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 tests_dir="tests/e2e"
+if [[ -L "$tests_dir" ]]; then
+    echo "Error: '$tests_dir' is a symlink; the suite path must be a real directory." >&2
+    exit 1
+fi
+if [[ -e "$tests_dir" && ! -d "$tests_dir" ]]; then
+    echo "Error: '$tests_dir' exists but is not a directory." >&2
+    exit 1
+fi
 hits=""
 if [[ -d "$tests_dir" ]]; then
     if ! hits="$(find "$tests_dir" -type f -name 'test_*.py')"; then

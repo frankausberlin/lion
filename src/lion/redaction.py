@@ -17,6 +17,8 @@ with a per-installation random key; without a key the token has no fingerprint.
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import hashlib
 import hmac
 import math
@@ -386,28 +388,52 @@ def read_key(path: Path) -> bytes | None:
 
     Raises:
         RedactionKeyError: If the path is a symlink, not a regular file, not
-            exactly :data:`KEY_SIZE` bytes or cannot be read.
+            exactly :data:`KEY_SIZE` bytes, has group or other permission bits
+            or cannot be read.
     """
-    if path.is_symlink():
+    try:
+        is_symlink = path.is_symlink()
+    except OSError as exc:
+        raise RedactionKeyError(f"cannot inspect {path}: {exc}") from exc
+    if is_symlink:
         raise RedactionKeyError(f"{path} is a symlink; shlib does not follow it")
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
     try:
-        exists = path.exists()
-    except OSError as exc:
-        raise RedactionKeyError(f"cannot inspect {path}: {exc}") from exc
-    if not exists:
+        descriptor = os.open(path, flags)
+    except FileNotFoundError:
         return None
-    if not path.is_file():
-        raise RedactionKeyError(f"{path} is not a regular file")
-    try:
-        size = path.stat().st_size
     except OSError as exc:
-        raise RedactionKeyError(f"cannot inspect {path}: {exc}") from exc
-    if size != KEY_SIZE:
-        raise RedactionKeyError(f"{path} must contain exactly {KEY_SIZE} bytes")
-    try:
-        data = path.read_bytes()
-    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise RedactionKeyError(f"{path} is a symlink; shlib does not follow it") from exc
         raise RedactionKeyError(f"cannot read {path}: {exc}") from exc
+    try:
+        try:
+            info = os.fstat(descriptor)
+        except OSError as exc:
+            raise RedactionKeyError(f"cannot inspect {path}: {exc}") from exc
+        if not stat.S_ISREG(info.st_mode):
+            raise RedactionKeyError(f"{path} is not a regular file")
+        if info.st_size != KEY_SIZE:
+            raise RedactionKeyError(f"{path} must contain exactly {KEY_SIZE} bytes")
+        mode = stat.S_IMODE(info.st_mode)
+        if mode & 0o077:
+            raise RedactionKeyError(f"{path} has mode {mode:04o}; expected 0600")
+        chunks: list[bytes] = []
+        remaining = KEY_SIZE + 1
+        try:
+            while remaining > 0:
+                chunk = os.read(descriptor, remaining)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+        except OSError as exc:
+            raise RedactionKeyError(f"cannot read {path}: {exc}") from exc
+        data = b"".join(chunks)
+    finally:
+        os.close(descriptor)
     if len(data) != KEY_SIZE:
         raise RedactionKeyError(f"{path} must contain exactly {KEY_SIZE} bytes")
     return data
@@ -426,16 +452,23 @@ def create_key(path: Path) -> bytes:
         FileExistsError: If the path already exists.
         OSError: If the key cannot be written.
     """
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, KEY_MODE)
-    data = os.urandom(KEY_SIZE)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0)
+    descriptor = os.open(path, flags, KEY_MODE)
     try:
-        with os.fdopen(descriptor, "wb") as handle:
+        data = os.urandom(KEY_SIZE)
+        handle = os.fdopen(descriptor, "wb")
+        descriptor = -1
+        with handle:
+            os.fchmod(handle.fileno(), KEY_MODE)
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.chmod(path, KEY_MODE)
     except BaseException:
-        path.unlink(missing_ok=True)
+        if descriptor != -1:
+            with contextlib.suppress(OSError):
+                os.close(descriptor)
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
         raise
     return data
 
